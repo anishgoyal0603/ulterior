@@ -120,10 +120,31 @@ DOUBLE_NEGATIVE_PATTERNS = [
 # carrying this wording arrives already ticked, the pre-tick and the negative
 # label point in opposite directions and the user's actual state is the
 # opposite of what a glance suggests.
+# A label that NEGATES the control's own action: ticking it says "do not
+# send / share / renew". Not any "do not" anywhere in the label -- see
+# _REASSURANCE_RE.
 OPT_OUT_LABEL_PATTERNS = [
-    r"\bdo not\b", r"\bdon'?t\b", r"\bopt out\b", r"\bunsubscribe\b",
-    r"\bno longer\b", r"\bstop (sending|receiving)\b", r"\bexclude me\b",
+    r"\b(do not|don'?t)\s+(send|e-?mail|call|sms|text|message|contact|share|sell|subscribe|notify|"
+    r"auto[\s-]?renew|renew|charge|include|add|enrol+|sign\s+me\s+up|want|wish)\b",
+    r"^\s*(please\s+)?(opt\s+(me\s+)?out|unsubscribe(\s+me)?|exclude\s+me|stop\s+(sending|receiving))\b",
+    r"\bno longer (send|e-?mail|contact|want|wish)\b",
 ]
+
+# Reassurances and instructions that use the same words without negating
+# the box: "Save my card (we do not store your CVV)", "Order updates on
+# WhatsApp (unsubscribe anytime)", "Remember me (do not use on a public
+# computer)". Removed before the test.
+_REASSURANCE_RE = re.compile(
+    r"\bwe\s+(?:do\s+not|don'?t|never)\b[^.;)]*"
+    r"|(?:you\s+)?(?:can|may)\s+(?:opt\s+out|unsubscribe|cancel)\b[^.;)]*"
+    r"|(?:opt\s+out|unsubscribe|cancel)\s+(?:at\s+)?any\s*time\b[^.;)]*"
+    r"|(?:do\s+not|don'?t)\s+(?:check|tick|select|use|choose)\b[^.;)]*\b(?:public|shared)\b[^.;)]*",
+    re.IGNORECASE)
+
+
+def _is_opt_out_label(label: str) -> bool:
+    text = _REASSURANCE_RE.sub(" ", (label or "").replace("\u2019", "'"))
+    return any(re.search(p, text, re.IGNORECASE) for p in OPT_OUT_LABEL_PATTERNS)
 
 
 # "I don't want / need ...", "I do not want" and "without protection" are how
@@ -220,9 +241,7 @@ def _offline_trick_wording(state: PageState) -> List[dict]:
             })
             continue
 
-        if control.is_prechecked and any(
-            re.search(p, label.replace("’", "'"), re.IGNORECASE) for p in OPT_OUT_LABEL_PATTERNS
-        ):
+        if control.is_prechecked and _is_opt_out_label(label):
             found.append({
                 "pattern_code": "DP-11", "quoted_text": label,
                 "confidence": 0.8,

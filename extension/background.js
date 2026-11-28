@@ -258,13 +258,31 @@ ext.tabs.onRemoved.addListener((tabId) => {
 
 // Leaving the site clears that tab's results, so the popup never shows
 // one shop's findings over another shop's page.
+// The URLs the content script runs on by itself (manifest content_scripts).
+function matchPatternToRegExp(pattern) {
+  const m = /^(\*|https?):\/\/([^/]+)(\/.*)$/.exec(pattern);
+  if (!m) return null;
+  const esc = (t) => t.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  const scheme = m[1] === "*" ? "https?" : m[1];
+  const host = m[2] === "*" ? "[^/]+" : m[2].startsWith("*.") ? `(?:[^/]+\\.)?${esc(m[2].slice(2))}` : esc(m[2]);
+  const path = esc(m[3]).replace(/\*/g, ".*");
+  return new RegExp(`^${scheme}:\\/\\/${host}(?::\\d+)?${path}$`, "i");
+}
+const AUTO_RUN = (ext.runtime.getManifest().content_scripts || [])
+  .flatMap((cs) => cs.matches || []).map(matchPatternToRegExp).filter(Boolean);
+function autoRuns(url) { return AUTO_RUN.some((re) => re.test(url)); }
+
 ext.tabs.onUpdated.addListener(async (tabId, info) => {
   if (!info.url) return;
   let site = "";
   try { site = C.siteOf(new URL(info.url).hostname); } catch (e) { /* about: pages etc. */ }
   const key = "tab:" + tabId;
   const got = await ext.storage.session.get(key).catch(() => ({}));
-  if (got[key] && got[key].site !== site) {
+  // Cleared on a new site, AND on a page of the same site where no content
+  // script runs (Ulterior's own /dashboard/ after its /storefront/, or away
+  // from a page scanned by hand): the old findings would otherwise stay on
+  // the badge and in the popup for a page they do not describe.
+  if (got[key] && (got[key].site !== site || !autoRuns(info.url))) {
     await ext.storage.session.remove(key).catch(() => {});
     ext.action.setBadgeText({ tabId, text: "" }).catch(() => {});
   }

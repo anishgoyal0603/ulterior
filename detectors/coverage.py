@@ -54,7 +54,10 @@ def assess_coverage(trace, observed_codes: Iterable[str]) -> List[dict]:
     # detect_drip_pricing). Anything less and the detector returned early,
     # yet the report used to say "Not observed".
     from detectors.layer1_rules import _STATES_A_TOTAL
-    drip_checked = len(priced) >= 2 and bool(_STATES_A_TOTAL.search(getattr(priced[-1], "full_text", "") or ""))
+    # ...and it can only name an undisclosed charge from the last page's
+    # itemised rows: with none extracted, nothing was assessed.
+    drip_checked = (len(priced) >= 2 and bool(_STATES_A_TOTAL.search(getattr(priced[-1], "full_text", "") or ""))
+                    and bool(getattr(priced[-1], "line_items", None)))
     reloads = bool(getattr(trace, "reload_pairs", None))
     roles = set((getattr(trace, "step_roles", {}) or {}).values())
     text = _text(states)
@@ -75,7 +78,7 @@ def assess_coverage(trace, observed_codes: Iterable[str]) -> List[dict]:
         "DP-07": need(len(priced) >= 2, "Fewer than two priced pages, so an advertised price could not be "
                                         "compared with a later one."),
         "DP-08": need(drip_checked,
-                      "No first price followed by a page stating a total (cart or checkout) was captured."),
+                      "No first price followed by an itemised page stating a total (cart or checkout) was captured."),
         "DP-09": need(any_page, "No page was captured."),
         "DP-10": need(n >= 2, "Only one page was captured, so a repeated prompt could not be seen."),
         "DP-11": need(bool(with_boxes), "No page with checkboxes or consent options was captured."),

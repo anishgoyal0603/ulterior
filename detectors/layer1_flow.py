@@ -84,8 +84,8 @@ MARKETING_CONSENT_TERMS = [
     # Selling the shopper's data is never what a Terms box makes lawful.
     # ...to advertisers or "marketing partners" -- not "delivery partners to
     # fulfil this order", which is the transaction itself.
-    r"\bshare (my|your) (data|details|information|personal)\b.*\b(advertis\w*|affiliates?|"
-    r"marketing\s+partners?|(?<!delivery )(?<!courier )(?<!shipping )(?<!logistics )partners?\b(?!.*\b(deliver|fulfil|ship|courier)))",
+    r"\bshare (my|your) (data|details|information|personal)\b.*\b(advertis\w*|(marketing|promotional|advertising)\s+partners?|"
+    r"(partners?|affiliates?)\b.*\b(offers?|deals?|marketing|promot\w*|advertis\w*))",
     r"\badvertis(ing|ers?)\b", r"\baffiliates?\b.*\b(offers?|marketing|promot\w*|advertis\w*)\b",
     r"\bmarketing\b", r"\bpromotions?\b", r"\bpromotional\b", r"\bnewsletter\b",
     r"\boffers? and updates?\b", r"\bsms\b.*\boffers?\b", r"\bwhatsapp\b.*\b(offers?|deals?|promotions?|promotional\s+updates?)\b",
@@ -760,12 +760,12 @@ def detect_rogue_malware_framing(trace: FunnelTrace) -> List[Violation]:
 
         # (2) executable download behind non-executable-sounding anchor text
         for link in state.links:
-            href_lower = link.href.lower().split("?")[0]
+            href_lower = re.split(r"[?#]", link.href.lower(), maxsplit=1)[0]     # "player.exe#top"
             if not href_lower.endswith(EXECUTABLE_EXTENSIONS):
                 continue
             anchor = link.text.strip().lower()
             announces_itself = any(
-                word in anchor for word in ("download", "install", ".exe", ".apk", "setup", "installer")
+                word in anchor for word in ("download", "install", "setup", "installer", *EXECUTABLE_EXTENSIONS)
             )
             if announces_itself:
                 continue  # an honestly labelled download is not a dark pattern

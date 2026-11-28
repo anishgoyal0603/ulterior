@@ -451,6 +451,9 @@ def test_optional_marketing_and_lawful_notices_are_not_forced_action(ctx, fresh,
     r = results_for(ctx, "forced/optional.html", wait_ms=3000, want=lambda r: r.get("page") is not None)
     assert r and not r.get("missing"), r
     assert "DP-04" not in codes(r), r["findings"]
+    # "(we do not store your CVV)", "(unsubscribe anytime)" are reassurances,
+    # not an opt-out worded against its own tick.
+    assert "DP-11" not in codes(r), r["findings"]
 
 
 def test_a_no_thanks_faded_with_opacity_is_caught(ctx, fresh, site):
@@ -469,6 +472,27 @@ def test_a_bag_product_page_is_a_product_page(ctx, fresh, site):
     r = results_for(ctx, "laptop-bag.html", want=lambda r: r.get("page") == "product")
     assert r.get("page") == "product" and r["history"]["current"] == "₹1,499", r
     assert not {"DP-03", "DP-06", "DP-09"} & set(codes(r)), r["findings"]
+
+
+def test_notes_beside_amounts_and_emi_lines_do_not_replace_the_total(ctx, fresh, site):
+    """"₹457 (You save ₹100)" is a total of ₹457; "₹49 (Free above ₹499)" is
+    a ₹49 fee; "Or you pay ₹152/month" and "Choose how to pay / Wallet ₹50"
+    are not the total."""
+    fresh.goto(f"{site}/shop/notes-product.html")
+    results_for(ctx, "notes-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/notes-checkout.html")
+    r = results_for(ctx, "notes-checkout.html", want=lambda r: "DP-08" in codes(r))
+    assert r["total"]["value"] == "₹457", r.get("total")
+    drip = next(f for f in r["findings"] if f["code"] == "DP-08")
+    assert "₹299" in drip["title"] and "₹457" in drip["title"], drip
+    assert "Delivery fee ₹49" in drip["detail"], drip
+
+
+def test_a_plan_card_that_mentions_emi_is_still_a_subscription(ctx, fresh, site):
+    fresh.goto(f"{site}/subs/emi-plan.html")
+    r = results_for(ctx, "subs/emi-plan.html", want=lambda r: "DP-05" in codes(r))
+    assert "DP-05" in codes(r), r["findings"]
 
 
 def test_hard_to_see_sponsored_labels_and_readable_ones(ctx, fresh, site):

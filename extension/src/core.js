@@ -104,7 +104,10 @@
     /^\s*(order\s+|grand\s+)?total\s*[:\-]?\s*(₹|rs\.?|inr)\s*[\d,]+(\.\d+)?\s*$/i,
   ];
 
-  const PAY_BUTTON_RE = /\b(pay|proceed\s+to\s+pay|pay\s+now|place\s+order|confirm\s+(and|&)\s+pay|make\s+payment|pay\s+karein)\b|भुगतान\s*करें|अभी\s*भुगतान/i;
+  // A button that PAYS. Bare "pay" only at the start ("Pay ₹500", "Pay
+  // securely"): "Why pay full price? View offers" is an advert link, and
+  // made a product page with it look like a checkout.
+  const PAY_BUTTON_RE = /(^\s*pay\b|\b(proceed\s+to\s+pay|pay\s+now|pay\s+securely|place\s+(your\s+)?order|confirm\s+(and|&)\s+pay|make\s+payment|pay\s+karein)\b)|भुगतान\s*करें|अभी\s*भुगतान/i;
 
   const BUY_VERB_RE = /\b(book(\s+now)?|select|buy(\s+now)?|add\s+to\s+(cart|bag|basket)|reserve|choose|view\s+(fares|seats|deal)|get\s+tickets|book\s+tickets|continue|proceed|subscribe|start\s+(free\s+)?trial|join\s+now)\b|अभी\s*खरीदें|कार्ट\s*में\s*(जोड़ें|डालें)|बुक\s*करें|टिकट\s*बुक/i;
 
@@ -175,10 +178,19 @@
     /\b(not|never)\b[^.]{0,30}\bdisagree\b/i,
   ];
 
+  // Kept in step with detectors/layer3_language.py: the label negates the
+  // box's own action. Reassurances ("we do not store your CVV",
+  // "unsubscribe anytime", "do not use on a public computer") do not count.
   const OPT_OUT_LABEL_PATTERNS = [
-    /\bdo not\b/i, /\bdon'?t\b/i, /\bopt out\b/i, /\bunsubscribe\b/i,
-    /\bno longer\b/i, /\bstop (sending|receiving)\b/i,
+    /\b(do not|don'?t)\s+(send|e-?mail|call|sms|text|message|contact|share|sell|subscribe|notify|auto[\s-]?renew|renew|charge|include|add|enrol+|sign\s+me\s+up|want|wish)\b/i,
+    /^\s*(please\s+)?(opt\s+(me\s+)?out|unsubscribe(\s+me)?|exclude\s+me|stop\s+(sending|receiving))\b/i,
+    /\bno longer (send|e-?mail|contact|want|wish)\b/i,
   ];
+  const REASSURANCE_RE = /\bwe\s+(?:do\s+not|don'?t|never)\b[^.;)]*|(?:you\s+)?(?:can|may)\s+(?:opt\s+out|unsubscribe|cancel)\b[^.;)]*|(?:opt\s+out|unsubscribe|cancel)\s+(?:at\s+)?any\s*time\b[^.;)]*|(?:do\s+not|don'?t)\s+(?:check|tick|select|use|choose)\b[^.;)]*\b(?:public|shared)\b[^.;)]*/gi;
+  function isOptOutLabel(label) {
+    const t = normalizeQuotes(label).replace(REASSURANCE_RE, " ");
+    return OPT_OUT_LABEL_PATTERNS.some((p) => p.test(t));
+  }
 
   // Quantity words. Listing prices for tickets and fares are usually per
   // person, so "2 tickets" at ₹250 means ₹500 is the honest expectation.
@@ -234,7 +246,7 @@
   // selling TO the shopper, or their data to advertisers. Not the lawful
   // notice ("how my data is shared with third parties"), not "delivery
   // partners to fulfil this order", not "order updates via SMS".
-  const CONSENT_MARKETING_RE = /\b(marketing|promotional|promotions?|newsletters?|personali[sz]ed\s+ads|targeted\s+ads|advertis(ing|ers?)|affiliates?|offers?\s+(and|&)\s+updates|(offers?|deals?)\b[^.]{0,40}\b(whats\s*app|sms|emails?)|(whats\s*app|sms|emails?)\b[^.]{0,40}\b(offers?|deals?|promotions?)|receive\s+(exclusive\s+|special\s+)?(offers?|deals?)|share\s+(my|your)\s+(data|details|information)\b[^.]{0,60}\b(advertis\w*|affiliates?|marketing\s+partners?))\b|प्रचार|ऑफ़र|ऑफर|विज्ञापन/i;
+  const CONSENT_MARKETING_RE = /\b(marketing|promotional|promotions?|newsletters?|personali[sz]ed\s+ads|targeted\s+ads|advertis(ing|ers?)|(partners?|affiliates?)\b[^.]{0,40}\b(offers?|deals?|marketing|promot\w*)|offers?\s+(and|&)\s+updates|(offers?|deals?)\b[^.]{0,40}\b(whats\s*app|sms|emails?)|(whats\s*app|sms|emails?)\b[^.]{0,40}\b(offers?|deals?|promotions?)|receive\s+(exclusive\s+|special\s+)?(offers?|deals?)|share\s+(my|your)\s+(data|details|information)\b[^.]{0,60}\b(advertis\w*|affiliates?|marketing\s+partners?))\b|प्रचार|ऑफ़र|ऑफर|विज्ञापन/i;
   // A screen that will not let you continue on the web.
   const APP_WALL_RE = /\b(download|install|get|open)\s+(the\s+|our\s+)?app\b|ऐप\s*(डाउनलोड|इंस्टॉल)/i;
   const APP_WALL_BLOCK_RE = /\b(to\s+(continue|proceed|view|see|unlock|access|book|order)|continue\s+(in|on)\s+(the\s+)?app|only\s+(on|in)\s+(the\s+)?app|available\s+only\s+on\s+(the\s+)?app)\b/i;
@@ -754,7 +766,7 @@
   const api = {
     VERSION, SUPPORTED_SITES, parseAmounts, formatINR, FEE_LABEL_RE, TOTAL_LABELS, PAY_BUTTON_RE, BUY_VERB_RE,
     PAID_ADDON_RE, BENEFIT_RE, DECLINE_RE, URGENCY_PATTERNS, GUILT_PATTERNS,
-    RECURRING_BILLING_PATTERNS, DOUBLE_NEGATIVE_PATTERNS, OPT_OUT_LABEL_PATTERNS,
+    RECURRING_BILLING_PATTERNS, DOUBLE_NEGATIVE_PATTERNS, OPT_OUT_LABEL_PATTERNS, isOptOutLabel,
     QTY_RE, ITEM_COUNT_RE, disclosesCharges, isShaming, redact, normalizeQuotes, clip, siteOf, productKey,
     parseColor, contrastRatio, over, parseCountdown, fmtClock, judgeJourney,
     PATTERN_NAMES, DISCLAIMER, HELPLINE, buildReport,

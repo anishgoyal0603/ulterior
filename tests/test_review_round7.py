@@ -127,4 +127,4 @@ def test_front_end_fixes_are_in_place():
     popup = (ROOT / "extension" / "popup.js").read_text(encoding="utf-8")
     assert 'if ($("report").hidden) $("report-preview").hidden = true;' in popup
     dash = (ROOT / "dashboard" / "dashboard.js").read_text(encoding="utf-8")
-    assert "loadAdapters().then(() => loadDashboard({keepSelection: true}))" in dash
+    assert "loadAdapters().then(() => Promise.all([loadDashboard({keepSelection: true}), loadReports()]))" in dash

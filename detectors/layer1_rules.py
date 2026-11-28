@@ -105,7 +105,9 @@ _NOT_A_TOTAL = re.compile(
     r"\b(savings?|saved|save|discounts?|cash\s*back|off|rewards?|points|coins|m\.?r\.?p\.?|"
     r"you\s+saved|total\s+(items?|qty|quantity)|"
     # "Total GST ₹82" / "Total fees ₹109" under the real total: a component.
-    r"total\s+(tax(es)?|gst|vat|cess|fees?|charges?|surcharges?|shipping|delivery|handling|convenience|packaging))\b",
+    r"total\s+(tax(es)?|gst|vat|cess|fees?|charges?|surcharges?|shipping|delivery|handling|convenience|packaging)|"
+    # ...and the same written the other way round: "GST Total ₹82".
+    r"(tax(es)?|gst|vat|cess|fees?|charges?|surcharges?|shipping|delivery|handling|convenience|packaging)\s+total)\b",
     re.IGNORECASE)
 
 
@@ -148,6 +150,10 @@ def _stated_total(state: "PageState") -> Optional[float]:
         # ₹457" is a total of ₹457. Testing the whole line for "off" skipped
         # it, and reading its first amount gave ₹100.
         line = re.sub(r"\([^)]*\)", " ", raw_line)
+        # An instalment line ("Or you pay ₹152/month with No-Cost EMI") is not
+        # the order total, whatever payable wording it uses.
+        if EMI_RE.search(line) or re.search(r"/\s*(?:mo|month|yr|year)\b|\bper\s+(?:month|year)\b", line, re.IGNORECASE):
+            continue
         is_sub = bool(_SUBTOTAL.search(line))
         if not is_sub and not _FINAL_TOTAL.search(line):
             continue
@@ -221,6 +227,10 @@ def _named_as_a_charge(name: str, text: str) -> bool:
         after = lowered[m.end():m.end() + 30]
         if re.search(r"\b(free|no|zero|waived)\b[^.\n]*$", before):
             continue
+        # "Inclusive of all delivery charges", "Including convenience fee",
+        # "₹0 delivery fee": the charge is said to be nothing extra.
+        if re.search(r"\b(incl\.?|inclusive(\s+of)?|including|includes?)\b[^.\n]*$|(?:[₹$€£]|rs\.?|inr)\s*0(?![\d.,])\s*$", before):
+            continue
         # Mentions of the word that are not a charge: a payment method ("Cash
         # on Delivery"), a speed or date ("Express delivery", "Delivery by
         # Tue"), or a charge stated as nothing ("Delivery: FREE", "Delivery
@@ -230,7 +240,7 @@ def _named_as_a_charge(name: str, text: str) -> bool:
             continue
         if re.match(r"\s+(by|in|on|within|date|time|address|available|options?|details|status|tracking)\b", after):
             continue
-        if re.match(r"(\s+(fees?|charges?))?\s*[:\-–]?\s*(free|nil|waived|included|inclusive|"
+        if re.match(r"(\s+(fees?|charges?))?\s*(?:is|are)?\s*[:\-–]?\s*(free|nil|waived|included|inclusive|"
                     r"(?:[₹$€£]|rs\.?|inr)\s*0(?![\d.,]))", after):
             continue
         # A name that is itself a charge ("Convenience fee", "GST") is
@@ -242,7 +252,11 @@ def _named_as_a_charge(name: str, text: str) -> bool:
         # The price must belong to THIS mention: in the same clause after it
         # ("Delivery ₹49"), or right before it ("+ ₹49 delivery"). The
         # product's own "₹299." earlier in the sentence is not it.
-        clause = re.split(r"[\n;|•·]|\.(?!\d)", after, maxsplit=1)[0]
+        # "Rs." is not a sentence end ("Delivery Rs. 49" was cut to "rs"), and
+        # a threshold is not a price ("free above ₹499").
+        clause = re.split(r"[\n;|•·]|(?<!\brs)\.(?!\d)", after, maxsplit=1)[0]
+        clause = re.sub(r"(?:free|waived)?\s*(?:on\s+orders?\s+)?(?:above|over|under|below|upto|up\s+to|min(?:imum)?)\s*"
+                        r"(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", " ", clause)
         if (_POSITIVE_MONEY.search(clause)
                 or re.search(_POSITIVE_MONEY.pattern + r"\s*(?:for\s+|towards\s+)?$", before, re.IGNORECASE)
                 or re.match(r"\s*(\s(fees?|charges?|cost|extra|additional|applicable|chargeable)\b|\s*[:\-–]?\s*\+)", after)
@@ -921,9 +935,18 @@ def detect_bait_and_switch(trace: FunnelTrace) -> List[Violation]:
             if len(claimed_prices) != 1:
                 continue      # no price, or several: not one checkable promise
             try:
-                promises.append((btn, float(claimed_prices[0].replace(",", ""))))
+                claimed = float(claimed_prices[0].replace(",", ""))
             except ValueError:
                 continue
+            # ₹0 promises nothing, and a header mini-cart readout ("0 item(s)
+            # - $0.00", "Cart ₹299") states what is in the basket, not what the
+            # next page will charge -- unless it is itself a buy button.
+            if claimed <= 0:
+                continue
+            if (re.search(r"\b\d+\s*items?(\(s\))?\s*[-–]|\b(?:my\s+|view\s+|shopping\s+)?(?:cart|bag|basket)\b", text, re.IGNORECASE)
+                    and not re.search(r"\b(book|buy|pay|order)\b", text, re.IGNORECASE)):
+                continue
+            promises.append((btn, claimed))
         # The crawler does not record WHICH control it followed. On a results
         # page with three fares ("Book ₹4,199", "Book ₹4,599", "Book ₹5,050"),
         # following the ₹4,599 one and landing on ₹4,599 reported the OTHER

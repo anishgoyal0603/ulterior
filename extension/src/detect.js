@@ -103,9 +103,13 @@
       seen.add(key);
       const amounts = C.parseAmounts(txt);
       if (!amounts.length || !isVisible(el) || !isVisible(digitsEl)) continue;
+      // "₹457 (You save ₹100)", "₹457 (incl. ₹82 GST)": the amount OUTSIDE
+      // the brackets is this node's figure; the note in brackets is not.
+      const outside = C.parseAmounts(txt.replace(/\([^)]*\)/g, " "));
+      const primary = outside.length ? outside : amounts;
       const r = el.getBoundingClientRect();
       out.push({
-        el, text: txt, value: amounts[amounts.length - 1].value,
+        el, text: txt, value: primary[primary.length - 1].value,
         // The size the DIGITS are drawn at -- what a shopper reads as "big".
         fontSize: parseFloat(getComputedStyle(digitsEl).fontSize) || 0,
         top: r.top + (window.scrollY || 0), struck: isStruck(el),
@@ -140,12 +144,15 @@
     for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
       let data;
       try { data = JSON.parse(s.textContent); } catch (e) { continue; }
-      const stack = [data];
-      while (stack.length) {
-        const d = stack.pop();
+      // Breadth-first, in document order: the page's own product comes
+      // first in @graph; a stack (last in, first out) read related products
+      // before it.
+      const queue = [data];
+      while (queue.length) {
+        const d = queue.shift();
         if (!d || typeof d !== "object") continue;
-        if (Array.isArray(d)) { stack.push(...d); continue; }
-        if (d["@graph"]) stack.push(d["@graph"]);
+        if (Array.isArray(d)) { queue.push(...d); continue; }
+        if (d["@graph"]) queue.push(d["@graph"]);
         const offers = d.offers;
         if (offers) {
           const list = Array.isArray(offers) ? offers : [offers];
@@ -235,9 +242,12 @@
         if (free) return 0;
         continue;
       }
+      // Each node's own amount, once ITS conditions are removed, must still
+      // be in the row's unconditional text ("₹49 (Free above ₹499)" keeps
+      // ₹49; "above <b>₹499</b>" alone keeps nothing).
       const nodes = amountNodes(row, 20).filter((a) => !a.struck && !labelEl.contains(a.el)
-        && C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " ")).length > 0
-        && unconditional.includes(String(a.text || "").trim()));
+        && C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " "))
+          .some((x) => unconditional.includes(x.raw)));
       if (nodes.length) {
         if (free && nodes.every((a) => a.value <= 0)) return 0;
         return nodes[nodes.length - 1].value;
@@ -270,6 +280,14 @@
       if (best && best.priority < priority) return;
       for (const { el, text } of shortLabelElements(re, 48)) {
         if (C.FEE_LABEL_RE.test(text)) continue;
+        // Not an instalment ("Or you pay ₹152/month with EMI") and not a
+        // payment-method heading ("Choose how to pay"): both outranked
+        // "Order Total ₹457" and replaced it.
+        if (EMI_RE.test(text) || /\/\s*(?:mo|month|yr|year)\b|\bper\s+(?:month|year)\b/i.test(text)) continue;
+        if (/\b(?:how|ways?|choose|select|options?|method)\b[^.\n]{0,20}\bto\s+pay\b/i.test(text)
+            && !C.parseAmounts(text).length) continue;
+        const row = el.parentElement ? textOf(el.parentElement) : "";
+        if (row.length < 200 && (EMI_RE.test(row) || /\/\s*(?:mo|month)\b/i.test(row))) continue;
         const v = amountForLabel(el);
         if (v === null || v <= 0) continue;
         if (!best || priority < best.priority || (priority === best.priority && v > best.value)) {
@@ -314,12 +332,15 @@
   // product pages ("Wildcraft Laptop Bag", "Laundry Basket", "Customer
   // reviews"), and treating those as carts switched off the price check and
   // the journey tracking for every such product.
-  const PRODUCT_ROUTE_RE = /\/(dp|gp\/product|p|product|products|item|itm|buy)\/|\/p\/itm/i;
+  // Myntra "/1234567/buy" is a product; Amazon "/gp/buy/spc/..." is checkout.
+  const PRODUCT_ROUTE_RE = /\/(dp|gp\/product|p|product|products|item|itm)\/|\/p\/itm|\/\d{5,}\/buy(?:\/|$)/i;
   // Whole path segments only: "/cart", "/checkout/address", "/cart.html".
   // Not "/laptop-bag.html" -- many shops name product pages that way.
-  const CHECKOUT_PATH_RE = /(?:^|\/)(cart|checkout|basket|bag|payment|summary|review|viewcart|order-summary)(?:\.[a-z]+)?(?:\/|$)/i;
-  const CART_HEADING_RE = /^\s*(?:your|my|shopping)?\s*(?:cart|bag|basket)\s*(?:\(\d+\)|[-–:]\s*\d+\s*items?)?\s*$/i;
-  const CHECKOUT_PHRASE_RE = /\b(checkout|check\s*out|payment|review\s+(?:your\s+)?(?:order|booking|trip|cart|details|purchase)|(?:order|booking|fare|payment|cart|price)\s+summary|place\s+(?:your\s+)?order|confirm\s+(?:your\s+)?(?:order|booking|and\s+pay))\b|भुगतान|चेकआउट/i;
+  const CHECKOUT_PATH_RE = /(?:^|\/)(cart|checkout|basket|bag|payment|summary|review|viewcart|view-cart|shopping-cart|my-bag|my-cart|order-summary)(?:\.[a-z]+)?(?:\/|$)|\/gp\/buy\//i;
+  const CART_HEADING_RE = /^\s*(?:your|my|shopping)?\s*(?:cart|bag|basket)\s*(?:\(\d+(?:\s*items?)?\)|[-–:]\s*\d+\s*items?)?\s*$/i;
+  // "Payment" only as a checkout step ("Payment", "Payment details", "Make
+  // payment"), not "Payment options" / "Bank & Payment Offers" on a product.
+  const CHECKOUT_PHRASE_RE = /\b(checkout|check\s*out|(?:make|proceed\s+to|complete)\s+payment|review\s+(?:your\s+)?(?:order|booking|trip|cart|details|purchase)|(?:order|booking|fare|payment|cart|price)\s+summary|place\s+(?:your\s+)?order|confirm\s+(?:your\s+)?(?:order|booking|and\s+pay))\b|^\s*payment(?:\s+(?:details|summary|method|page))?\s*$|भुगतान|चेकआउट/i;
 
   function pageHeadings(selector, n) {
     return document.title.split(/\s[-|–—:·]\s/)
@@ -503,7 +524,7 @@
           evidence: { wording: C.clip(C.redact(label), 110) },
         });
       } else if (state.firstChecked.get(el) && !state.touched.has(el) && isChecked(el)
-                 && C.OPT_OUT_LABEL_PATTERNS.some((p) => p.test(label))) {
+                 && C.isOptOutLabel(label)) {
         findings.push({
           code: "DP-11", tier: "corroborated",
           title: "Ticked for you, but worded as an opt-out",
@@ -729,17 +750,28 @@
   // An explicit "Qty: 2", or a standalone multiplier ("× 2", "(2×)"). Not
   // product specs: "10x Optical Zoom", "90 x 100 inch", "2x Faster".
   const QTY_TEXT_RE = /\b(?:qty|quantity)\s*[:.]?\s*(\d{1,2})\b|(?:^|[\s(])[x×]\s*(\d{1,2})(?![\d.]|\s*[x×]\s*\d)(?=\s*(?:[)·,|]|$))|(?:^|\()(\d{1,2})\s*[x×]\)/i;
+  const QTY_CONTROL = 'input[type=number], input[name*="qty" i], input[name*="quantity" i], select[name*="qty" i], select[name*="quantity" i], select[aria-label*="qty" i], select[aria-label*="quantity" i]';
+
   function rowQuantity(el) {
-    let row = el;
-    for (let i = 0; row && i < 4; i++, row = row.parentElement) {
-      if (i > 0 && fast(row).length > 300) break;
-      // The quantity CONTROL first: it is what the shop will charge for.
-      const box = row.querySelector && row.querySelector(
-        'input[type=number], input[name*="qty" i], input[name*="quantity" i], select[name*="qty" i], select[name*="quantity" i], select[aria-label*="qty" i], select[aria-label*="quantity" i]');
+    // The item's own row: climb from its name, but stop before a container
+    // that holds another item (a second quantity control) or is too big to
+    // be one row -- otherwise item 1 could take item 2's quantity.
+    const rows = [];
+    for (let row = el, i = 0; row && i < 4; i++, row = row.parentElement) {
+      if (i > 0 && (fast(row).length > 300 || row.querySelectorAll(QTY_CONTROL).length > 1)) break;
+      rows.push(row);
+    }
+    // The quantity CONTROL first, anywhere in that row: it is what the shop
+    // will charge for, and the title may carry a pack size ("AA Batteries
+    // (x 4)") that is not the number of packs.
+    for (const row of rows) {
+      const box = row.querySelector && row.querySelector(QTY_CONTROL);
       if (box) {
         const n = parseInt(box.value, 10);
         if (n > 0 && n < 100) return n;
       }
+    }
+    for (const row of rows) {
       const qm = fast(row).match(QTY_TEXT_RE);
       if (qm) return +(qm[1] || qm[2] || qm[3]);
     }
@@ -866,7 +898,9 @@
            && b.parentElement !== document.documentElement; i++) {
         b = b.parentElement;
       }
-      const offer = withoutEmi(textOf(b).slice(0, 1200));
+      // innerText KEEPS the line breaks withoutEmi splits on; textOf()
+      // collapses them, which turned a whole plan card into one "EMI" line.
+      const offer = withoutEmi(C.normalizeQuotes(b.innerText || b.textContent || "").slice(0, 1500));
       const recurring = C.RECURRING_BILLING_PATTERNS.some((p) => p.test(offer)) && C.parseAmounts(offer).length > 0;
       if (!recurring) continue;
       if (NEWSLETTER_RE.test(fast(b)) && !/(₹|rs\.?|inr)\s*[\d,]+[^.\n]{0,12}(\/|per\s+|a\s+)(mo|month|yr|year|week)/i.test(offer)) continue;

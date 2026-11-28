@@ -286,5 +286,21 @@ test("more ways of saying charges are included", () => {
   }
 });
 
+// --- eighth code review (November 2026) -----------------------------------
+test("reassurances are not opt-outs worded against the tick", () => {
+  assert.strictEqual(C.isOptOutLabel("Save my card (we do not store your CVV)"), false);
+  assert.strictEqual(C.isOptOutLabel("Order updates on WhatsApp (unsubscribe anytime)"), false);
+  assert.strictEqual(C.isOptOutLabel("Remember me (do not select on a public computer)"), false);
+  assert.strictEqual(C.isOptOutLabel("Do not send me offers"), true);
+});
+
+test("affiliates alone are not marketing; a pay button starts with pay", () => {
+  const bundled = (l) => C.CONSENT_TERMS_RE.test(l) && C.CONSENT_MARKETING_RE.test(l);
+  assert.strictEqual(bundled("I agree to the Terms of Use and Privacy Policy of Flipkart and its affiliates"), false);
+  assert.strictEqual(C.PAY_BUTTON_RE.test("Why pay full price? View offers"), false);
+  assert.strictEqual(C.PAY_BUTTON_RE.test("Pay \u20b9500"), true);
+  assert.strictEqual(C.PAY_BUTTON_RE.test("Proceed to pay"), true);
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

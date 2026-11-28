@@ -267,7 +267,8 @@ def validate() -> None:
         if PUBLIC_DEMO_ENABLED:
             from urllib.parse import urlparse as _up
             base = _up(PUBLIC_BASE_URL)
-            if base.scheme != "https" or (base.hostname or "") in ("127.0.0.1", "localhost", "0.0.0.0", "::1"):
+            if (base.scheme != "https" or not base.hostname
+                    or base.hostname in ("127.0.0.1", "localhost", "0.0.0.0", "::1")):
                 problems.append(
                     "PUBLIC_BASE_URL must be this deployment's public https address "
                     "(e.g. https://your-app.up.railway.app) while PUBLIC_DEMO_ENABLED is on; "
@@ -298,10 +299,14 @@ def validate() -> None:
             problems.append("CORS_ALLOW_ORIGINS is empty.")
 
         # 4. Origins must be HTTPS in production.
-        insecure = [o for o in CORS_ALLOW_ORIGINS if o.startswith("http://")]
+        # An origin is scheme://host[:port]. "example.com" (no scheme) never
+        # matches a browser's Origin header and used to pass this check.
+        from urllib.parse import urlparse as _up2
+        insecure = [o for o in CORS_ALLOW_ORIGINS if o != "*" and (
+            not o.startswith("https://") or not _up2(o).hostname)]
         if insecure:
             problems.append(
-                f"CORS_ALLOW_ORIGINS contains non-HTTPS origin(s): {insecure}."
+                f"CORS_ALLOW_ORIGINS contains origin(s) that are not https://host: {insecure}."
             )
 
     if problems:

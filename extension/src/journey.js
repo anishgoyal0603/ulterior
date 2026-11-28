@@ -166,7 +166,10 @@
       out.notes.push({ kind: "ok", text: `The total (${C.formatINR(scan.total.value)}) matches the price you ` +
         `picked${qty > 1 ? ` for ${qty}` : ""} (${C.formatINR(verdict.expected)})` +
         (verdict.addOnSum ? " plus the items flagged above." : ". No price was added along the way.") });
-    } else if (several) {
+    } else if (several && verdict.kind !== "drip") {
+      // Only when the named fees do NOT explain the rise: two of the same
+      // item plus fees that account for the whole difference is still drip
+      // pricing; several different products is the case to hold back on.
       out.notes.push({ kind: "info", text: "Several items are in this cart, so Ulterior does not compare the " +
         "total with one product's price." });
     } else if (verdict.kind === "disclosed") {

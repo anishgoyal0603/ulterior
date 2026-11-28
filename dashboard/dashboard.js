@@ -279,7 +279,8 @@ async function startAudit(payload, btn) {
   // (the lock and the "paste your key" panel used to stay on screen), and
   // load what this key can see.
   if (apiKey() && (authState === "locked" || authState === "bad")) {
-    loadAdapters().then(() => loadDashboard({keepSelection: true})).catch(showConnectionError);
+    loadAdapters().then(() => Promise.all([loadDashboard({keepSelection: true}), loadReports()]))
+      .catch(showConnectionError);
   }
 
   const started = Date.now();
