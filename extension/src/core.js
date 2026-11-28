@@ -150,7 +150,8 @@
     /\bunprotected\b/i,
     /pay(ing)?\s*full price/i,
     /like (paying )?full price/i,
-    /don'?t (mind )?miss(ing)? out/i,
+    // "I don't mind missing out" -- not the advert "Don't miss out!".
+    /\bdon'?t\s+mind\s+miss(ing)?\s+out\b/i,
     /don'?t want \d+%/i,
     // Hinglish
     /\bmujhe\s+(bachat|discount|offer|suraksha|protection)\s+nahi\s+chahiye\b/i,
@@ -205,12 +206,13 @@
   const NEGATED_CHARGE_RE = new RegExp([
     // "No hidden fees", "Zero delivery charges", "Inclusive of all fees"
     "\\b(no|zero|free|without|waived|nil|incl\\.?|including|inclusive(\\s+of)?|includes?)(\\s+(all|any|hidden|extra|additional|delivery|shipping|convenience|platform|booking|service|handling|other))*\\s+(fees?|charges?)\\b",
-    // "Inclusive of all taxes and fees"
-    "\\binclusive\\s+of[^.;\\n]{0,40}\\b(fees?|charges?)\\b",
+    // "Inclusive of all taxes and fees", "incl. of all taxes and fees",
+    // "including taxes and fees"
+    "\\b(inclusive|incl\\.?|including)\\s+(of\\s+)?[^.;\\n]{0,40}\\b(fees?|charges?)\\b",
     // "All fees included", "Delivery charges are included"
     "\\b(fees?|charges?)\\s+(are\\s+)?(included|inclusive|waived)\\b",
-    // "Delivery charges: FREE", "Fee ₹0"
-    "\\b(fees?|charges?)\\s*[:\\-–]?\\s*(free|nil|waived|₹\\s*0(?![\\d.,])|0(?![\\d.,]))",
+    // "Delivery charges: FREE", "Fee ₹0", "Delivery charges: Rs. 0"
+    "\\b(fees?|charges?)\\s*[:\\-–]?\\s*(free|nil|waived|(₹|rs\\.?|inr)\\s*0(?![\\d.,])|0(?![\\d.,]))",
     // "₹0 delivery fee"
     "(₹|rs\\.?|inr)\\s*0(?![\\d.,])\\s+(\\w+\\s+)?(fees?|charges?)\\b",
   ].join("|"), "gi");
@@ -309,9 +311,23 @@
 
   /** "www.flights.makemytrip.com" -> "makemytrip.com". A booking that opens
    *  its review page on another subdomain is still the same journey. */
+  // Hosting platforms where every customer gets a subdomain. Each subdomain
+  // is a DIFFERENT site: "store-a.myshopify.com" and "store-b.myshopify.com"
+  // are two shops, and Ulterior's own demo is not "railway.app". Collapsing
+  // them shared journeys, pop-up records and price history between strangers.
+  const MULTI_TENANT_SUFFIXES = ["up.railway.app", "railway.app", "myshopify.com", "vercel.app", "netlify.app",
+    "onrender.com", "github.io", "pages.dev", "web.app", "firebaseapp.com", "fly.dev", "herokuapp.com",
+    "azurewebsites.net", "cloudfront.net", "wixsite.com", "blogspot.com", "glitch.me", "replit.app"];
+
   function siteOf(hostname) {
     const h = String(hostname || "").toLowerCase().replace(/\.$/, "");
     if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || !h.includes(".")) return h;
+    for (const suffix of MULTI_TENANT_SUFFIXES) {          // longest listed first where they nest
+      if (h.endsWith("." + suffix)) {
+        const rest = h.slice(0, -(suffix.length + 1)).split(".");
+        return rest[rest.length - 1] + "." + suffix;
+      }
+    }
     const parts = h.split(".");
     const lastTwo = parts.slice(-2).join(".");
     if (TWO_PART_TLDS.has(lastTwo) && parts.length >= 3) return parts.slice(-3).join(".");

@@ -202,6 +202,9 @@
     renderCompare(results);
     renderNotes(results.notes);
     $("report").hidden = !(settings.report && n > 0);
+    // Reporting switched off (or nothing to report) closes an open preview
+    // too, rather than leaving a Send button that can do nothing.
+    if ($("report").hidden) $("report-preview").hidden = true;
   }
 
   async function load() {

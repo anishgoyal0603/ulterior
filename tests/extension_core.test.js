@@ -267,5 +267,24 @@ test("a size chart is not the kind of pop-up that nags", () => {
   assert.strictEqual(C.DIALOG_HINT_RE.test("Get 10% off your first order! Sign up"), true);
 });
 
+// --- seventh code review (November 2026) ----------------------------------
+test("hosting platforms keep the customer's own subdomain as the site", () => {
+  assert.strictEqual(C.siteOf("ulterior-api-production.up.railway.app"), "ulterior-api-production.up.railway.app");
+  assert.notStrictEqual(C.siteOf("store-a.myshopify.com"), C.siteOf("store-b.myshopify.com"));
+  assert.strictEqual(C.siteOf("www.store-a.myshopify.com"), "store-a.myshopify.com");
+  assert.strictEqual(C.siteOf("www.flights.makemytrip.com"), "makemytrip.com");
+});
+
+test("adverts are not confirmshaming", () => {
+  assert.strictEqual(C.isShaming("Don't miss out \u2014 Shop deals"), false);
+  assert.strictEqual(C.isShaming("No thanks, I don't mind missing out"), true);
+});
+
+test("more ways of saying charges are included", () => {
+  for (const t of ["Delivery charges: Rs. 0", "incl. of all taxes and fees", "including taxes and fees"]) {
+    assert.strictEqual(C.disclosesCharges(t), false, t);
+  }
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

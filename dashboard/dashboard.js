@@ -275,6 +275,13 @@ async function startAudit(payload, btn) {
     return;
   }
 
+  // The server accepted the key: say so, even if Connect was never pressed
+  // (the lock and the "paste your key" panel used to stay on screen), and
+  // load what this key can see.
+  if (apiKey() && (authState === "locked" || authState === "bad")) {
+    loadAdapters().then(() => loadDashboard({keepSelection: true})).catch(showConnectionError);
+  }
+
   const started = Date.now();
   let consecutiveFailures = 0;
   runningJobId = job.id;

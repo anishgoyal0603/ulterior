@@ -52,9 +52,9 @@ UNRELATED_CONSENT_TERMS = [
     r"\bthird[\s-]?part(y|ies)\b", r"\bpartners?\b", r"\bshare (my|your) (data|details|information)\b",
     r"\brefer a friend\b", r"\binvite (your )?(friends?|contacts?)\b",
     r"\baccess (to )?(your )?contacts?\b", r"\bfollow us\b",
-    r"\bsms\b.*\boffers?\b", r"\bwhatsapp\b.*\b(offers?|updates?)\b",
+    r"\bsms\b.*\boffers?\b", r"\bwhatsapp\b.*\b(offers?|deals?|promotions?|promotional\s+updates?)\b",
     # Either order: "offers on WhatsApp" is as common as "WhatsApp offers".
-    r"\b(offers?|deals?|updates?)\b.*\b(whatsapp|sms)\b", r"\breceive (exclusive |special )?(offers?|deals?)\b",
+    r"\b(offers?|deals?|promotions?|promotional\s+updates?)\b.*\b(whatsapp|sms)\b", r"\breceive (exclusive |special )?(offers?|deals?)\b",
     r"\bpersonalised? ads?\b", r"\btargeted ads?\b", r"\badvertis(ing|ers?)\b",
 ]
 
@@ -88,8 +88,8 @@ MARKETING_CONSENT_TERMS = [
     r"marketing\s+partners?|(?<!delivery )(?<!courier )(?<!shipping )(?<!logistics )partners?\b(?!.*\b(deliver|fulfil|ship|courier)))",
     r"\badvertis(ing|ers?)\b", r"\baffiliates?\b.*\b(offers?|marketing|promot\w*|advertis\w*)\b",
     r"\bmarketing\b", r"\bpromotions?\b", r"\bpromotional\b", r"\bnewsletter\b",
-    r"\boffers? and updates?\b", r"\bsms\b.*\boffers?\b", r"\bwhatsapp\b.*\b(offers?|updates?)\b",
-    r"\b(offers?|deals?|updates?)\b.*\b(whatsapp|sms)\b", r"\breceive (exclusive |special )?(offers?|deals?)\b",
+    r"\boffers? and updates?\b", r"\bsms\b.*\boffers?\b", r"\bwhatsapp\b.*\b(offers?|deals?|promotions?|promotional\s+updates?)\b",
+    r"\b(offers?|deals?|promotions?|promotional\s+updates?)\b.*\b(whatsapp|sms)\b", r"\breceive (exclusive |special )?(offers?|deals?)\b",
     r"\bpersonalised? ads?\b", r"\btargeted ads?\b", r"\brefer a friend\b",
     r"\binvite (your )?(friends?|contacts?)\b", r"\baccess (to )?(your )?contacts?\b", r"\bfollow us\b",
 ]
@@ -438,7 +438,7 @@ _PLAN_CONTEXT = re.compile(
     re.IGNORECASE)
 
 
-def _text_near_button(state, button, chars: int = 400, occurrence: int = 0) -> str:
+def _text_near_button(state, button, chars: int = 400, occurrence: int = 0, total: int = 1) -> str:
     """The page text around this button's own words (its card), so a price
     elsewhere on the page is not read as this button's offer."""
     text = _without_emi_lines(state.full_text or "")
@@ -460,7 +460,11 @@ def _text_near_button(state, button, chars: int = 400, occurrence: int = 0) -> s
         # The n-th button with this text is the n-th line that is that text:
         # a paid plan's "Subscribe" above a footer newsletter "Subscribe" is
         # read at ITS line, not the footer's.
-        i = exact[min(occurrence, len(exact) - 1)]
+        # Lines that are the label but are not buttons (a "<h4>Subscribe</h4>"
+        # heading over the footer form) come BEFORE their button, so extra
+        # lines are skipped from the front: align the buttons with the LAST
+        # matching lines.
+        i = exact[min(max(0, len(exact) - total) + occurrence, len(exact) - 1)]
     else:
         i = text.lower().rfind(low)
         if i < 0:
@@ -516,7 +520,9 @@ def _first_commitment_state(trace: FunnelTrace):
             # banner says "₹99/month" was taken for a paid plan's CTA.
             occurrence = sum(1 for b in state.buttons[:b_index]
                              if (b.text or "").strip().lower() == (button.text or "").strip().lower())
-            near = _text_near_button(state, button, occurrence=occurrence)
+            total = sum(1 for b in state.buttons
+                        if (b.text or "").strip().lower() == (button.text or "").strip().lower())
+            near = _text_near_button(state, button, occurrence=occurrence, total=total)
             if _RECURRING_PRICE_RE.search(near):
                 return state, index
             if _matches_any(near, NON_COMMITMENT_SUBSCRIBE):

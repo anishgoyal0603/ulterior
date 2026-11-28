@@ -155,8 +155,9 @@ def detect_disguised_ad_disclosure(trace: FunnelTrace) -> List[Violation]:
                                 f"(below {DISCLOSURE_SMALL_FONT_THRESHOLD_PX}px)")
             if not reasons:
                 reasons.append(f"contrast {label.contrast_ratio}:1 at {label.font_size_px}px")
-            # Two signals (faint AND tiny) corroborate; one is indicative.
-            tier = CORROBORATED if len(reasons) >= 2 or ratio < 3.0 else INDICATIVE
+            # Two independent signals (faint AND small) corroborate; one, however
+            # strong, is indicative -- the tier definition, and the extension.
+            tier = CORROBORATED if len(reasons) >= 2 else INDICATIVE
             if reasons:
                 violations.append(Violation(
                     pattern_code="DP-09", pattern_name=BY_CODE["DP-09"].name,

@@ -83,7 +83,7 @@ GUILT_PATTERNS = [
     r"\bi'?ll (risk|let this offer|be the last)\b",
     r"pay(ing)?\s*full price",
     r"like (paying )?full price",
-    r"don'?t (mind )?miss(ing)? out",
+    r"\bdon'?t\s+mind\s+miss(ing)?\s+out\b",
     r"don'?t want \d+%",
     # Sarcastic zero only ("No thanks, I'd like 0% off"). "I'd like 10% off"
     # is the ACCEPT wording, which is why the general pattern was removed.

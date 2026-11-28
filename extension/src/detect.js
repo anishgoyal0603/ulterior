@@ -26,7 +26,11 @@
     // shops repeat a price off-screen). A person never sees them.
     if (r.width <= 1 || r.height <= 1) return false;
     const cs = getComputedStyle(el);
-    return cs.visibility !== "hidden" && cs.display !== "none" && parseFloat(cs.opacity || "1") > 0.05;
+    // Opacity multiplies down the tree: the child of an opacity:0 modal or
+    // drawer (how most sites hide them) is invisible, though its own
+    // opacity is 1. Checking only the element let hidden text through,
+    // where seenContrast() then measured it at 1:1.
+    return cs.visibility !== "hidden" && cs.display !== "none" && effectiveOpacity(el) > 0.05;
   }
 
   /** Cheap text for filtering: textContent needs no layout. innerText (in
@@ -221,10 +225,19 @@
     for (let i = 0; row && i < 3; i++, row = row.parentElement) {
       const t = textOf(row);
       if (t.length > 200) break;
-      const free = /\b(free|waived)\b/i.test(t.replace(THRESHOLD_CLAUSE_RE, " "));
-      // A value cell can hold a condition too: "FREE (on orders above ₹499)".
+      const unconditional = t.replace(THRESHOLD_CLAUSE_RE, " ");
+      const free = /\b(free|waived)\b/i.test(unconditional);
+      // A value cell can hold a condition too: "FREE (on orders above ₹499)"
+      // -- even with the amount in its own element ("above <b>₹499</b>"),
+      // where the node's text alone is just "₹499". If no amount is left in
+      // the row once its conditions are removed, the row has no fee.
+      if (!C.parseAmounts(unconditional).some((a) => a.value > 0)) {
+        if (free) return 0;
+        continue;
+      }
       const nodes = amountNodes(row, 20).filter((a) => !a.struck && !labelEl.contains(a.el)
-        && C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " ")).length > 0);
+        && C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " ")).length > 0
+        && unconditional.includes(String(a.text || "").trim()));
       if (nodes.length) {
         if (free && nodes.every((a) => a.value <= 0)) return 0;
         return nodes[nodes.length - 1].value;
@@ -296,22 +309,39 @@
     return fees;
   }
 
-  const CHECKOUT_WORDS = /\b(checkout|payment|pay|review|summary|cart|basket|bag|order|booking|confirm)\b/i;
+  // What makes a page a cart or checkout. Not bare words anywhere: "bag",
+  // "basket", "cart" and "review" are in the names and headings of ordinary
+  // product pages ("Wildcraft Laptop Bag", "Laundry Basket", "Customer
+  // reviews"), and treating those as carts switched off the price check and
+  // the journey tracking for every such product.
+  const PRODUCT_ROUTE_RE = /\/(dp|gp\/product|p|product|products|item|itm|buy)\/|\/p\/itm/i;
+  // Whole path segments only: "/cart", "/checkout/address", "/cart.html".
+  // Not "/laptop-bag.html" -- many shops name product pages that way.
+  const CHECKOUT_PATH_RE = /(?:^|\/)(cart|checkout|basket|bag|payment|summary|review|viewcart|order-summary)(?:\.[a-z]+)?(?:\/|$)/i;
+  const CART_HEADING_RE = /^\s*(?:your|my|shopping)?\s*(?:cart|bag|basket)\s*(?:\(\d+\)|[-–:]\s*\d+\s*items?)?\s*$/i;
+  const CHECKOUT_PHRASE_RE = /\b(checkout|check\s*out|payment|review\s+(?:your\s+)?(?:order|booking|trip|cart|details|purchase)|(?:order|booking|fare|payment|cart|price)\s+summary|place\s+(?:your\s+)?order|confirm\s+(?:your\s+)?(?:order|booking|and\s+pay))\b|भुगतान|चेकआउट/i;
+
+  function pageHeadings(selector, n) {
+    return document.title.split(/\s[-|–—:·]\s/)
+      .concat([...document.querySelectorAll(selector)].slice(0, n).map(fast));
+  }
+
+  function checkoutByName(selector, n) {
+    if (pageHeadings(selector, n).some((p) => CART_HEADING_RE.test(p) || CHECKOUT_PHRASE_RE.test(p))) return true;
+    if (PRODUCT_ROUTE_RE.test(location.pathname)) return false;
+    return CHECKOUT_PATH_RE.test(location.pathname);
+  }
 
   /** Cart, bag and checkout pages are never product pages, even when they
    *  carry one "Proceed" button and one price that stands out. */
   function looksLikeCartOrCheckout() {
-    const where = `${location.pathname} ${document.title} ` +
-      [...document.querySelectorAll("h1")].slice(0, 3).map(fast).join(" ");
-    return /\b(checkout|payment|cart|basket|bag|summary|review\s+your)\b/i.test(where);
+    return checkoutByName("h1", 3);
   }
 
   function isCheckoutPage(total) {
     if (!total) return false;
     if (total.priority === 99) return true;
-    const where = `${location.pathname} ${document.title} ` +
-      [...document.querySelectorAll("h1, h2")].slice(0, 6).map(textOf).join(" ");
-    if (CHECKOUT_WORDS.test(where)) return true;
+    if (checkoutByName("h1, h2", 6)) return true;
     return [...document.querySelectorAll(CLICKABLE)].some((el) => {
       if (el.tagName !== "INPUT" && !C.PAY_BUTTON_RE.test(fast(el))) return false;
       const t = clickableText(el);
@@ -417,7 +447,8 @@
       if (!isVisible(el) && !(el.tagName === "INPUT" && el.closest("label") && isVisible(el.closest("label")))) return;
       const label = labelTextFor(el);
       if (!label) return;
-      const amounts = C.parseAmounts(label).filter((a) => a.value > 0);
+      // "worth ₹99" is the value of something given free, not its price.
+      const amounts = C.parseAmounts(label.replace(WORTH_RE, " ")).filter((a) => a.value > 0);
       const isRadio = el.type === "radio" || el.getAttribute("role") === "radio";
 
       // Preferences and benefits first: a wallet balance or "notify me" is
@@ -485,6 +516,8 @@
   }
 
   // ---------------------------------------------------- confirm shaming
+  const REFUSAL_RE = /^\s*(no\b|nope|nah\b|not\s+now|skip|continue\s+without|i\s+(don'?t|do\s+not|prefer|hate|want\s+to\s+pay|will|am|like)\b|i'?d\b|i'?ll\b|i'?ve\b|nahi|नहीं|मुझे|मैं|बिना)/i;
+
   function confirmShamingFindings() {
     const findings = [];
     const seen = new Set();
@@ -495,6 +528,10 @@
       }
       const t = clickableText(el);
       if (t.length < 8 || t.length > 160 || seen.has(t)) return;
+      // Only a way of saying NO can shame you for saying it. "Don't miss out
+      // - shop deals" or "Why pay full price? View offers" are adverts, and
+      // the server only reads decline controls for the same reason.
+      if (!(C.DECLINE_RE.test(C.normalizeQuotes(t)) || REFUSAL_RE.test(C.normalizeQuotes(t)))) return;
       if (!C.isShaming(t) || !isVisible(el)) return;
       seen.add(t);
       findings.push({
@@ -540,6 +577,8 @@
     for (let i = layers.length - 1; i >= 0; i--) bg = C.over(layers[i], bg);
     return bg;
   }
+
+  const WORTH_RE = /\b(?:worth|valued\s+at|mrp)\s*(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?/gi;
 
   const CLOSE_CONTROL_RE = /^([x×✕✖✗]|close|dismiss)$/i;
 
@@ -687,19 +726,22 @@
   /** The quantity on this cart row: in the label's own words, or anywhere
    *  in its row -- a sibling "Qty: 2", a number box, a quantity dropdown. A
    *  row total of ₹998 for two ₹499 items is not a price change. */
-  const QTY_TEXT_RE = /\b(?:qty|quantity)\s*[:.]?\s*(\d{1,2})\b|\bx\s*(\d{1,2})\b|\b(\d{1,2})\s*x\b/i;
+  // An explicit "Qty: 2", or a standalone multiplier ("× 2", "(2×)"). Not
+  // product specs: "10x Optical Zoom", "90 x 100 inch", "2x Faster".
+  const QTY_TEXT_RE = /\b(?:qty|quantity)\s*[:.]?\s*(\d{1,2})\b|(?:^|[\s(])[x×]\s*(\d{1,2})(?![\d.]|\s*[x×]\s*\d)(?=\s*(?:[)·,|]|$))|(?:^|\()(\d{1,2})\s*[x×]\)/i;
   function rowQuantity(el) {
     let row = el;
     for (let i = 0; row && i < 4; i++, row = row.parentElement) {
       if (i > 0 && fast(row).length > 300) break;
-      const qm = fast(row).match(QTY_TEXT_RE);
-      if (qm) return +(qm[1] || qm[2] || qm[3]);
+      // The quantity CONTROL first: it is what the shop will charge for.
       const box = row.querySelector && row.querySelector(
         'input[type=number], input[name*="qty" i], input[name*="quantity" i], select[name*="qty" i], select[name*="quantity" i], select[aria-label*="qty" i], select[aria-label*="quantity" i]');
       if (box) {
         const n = parseInt(box.value, 10);
         if (n > 0 && n < 100) return n;
       }
+      const qm = fast(row).match(QTY_TEXT_RE);
+      if (qm) return +(qm[1] || qm[2] || qm[3]);
     }
     return 1;
   }
@@ -806,7 +848,12 @@
     // the plan's own button, nor make an ordinary product page with an EMI
     // option look like a subscription.
     const NEWSLETTER_RE = /\b(newsletter|mailing\s+list|email\s+updates?|updates|alerts|notify\s+me)\b/i;
-    const withoutEmi = (t) => t.replace(/[^.\n]*\b(emi|emis|instal+ments?|pay\s*later|no[\s-]cost)\b[^.\n]*/gi, " ");
+    // Drop instalment SEGMENTS (lines, "·" items, sentences), as the server
+    // does with lines. Cutting at "." broke on "Rs. 1,083/month" (leaving
+    // "/month" behind), and on text with its line breaks removed a single
+    // "No-cost EMI available" wiped out a whole plan card.
+    const withoutEmi = (t) => String(t || "").split(/\n+|[·•|]|\.\s+(?=[A-Z])/)
+      .filter((seg) => !EMI_RE.test(seg)).join(" \n ");
     let cta = null, box = null;
     for (const el of document.querySelectorAll(CLICKABLE)) {
       const f = fast(el);
@@ -819,7 +866,7 @@
            && b.parentElement !== document.documentElement; i++) {
         b = b.parentElement;
       }
-      const offer = withoutEmi(fast(b).slice(0, 1200));
+      const offer = withoutEmi(textOf(b).slice(0, 1200));
       const recurring = C.RECURRING_BILLING_PATTERNS.some((p) => p.test(offer)) && C.parseAmounts(offer).length > 0;
       if (!recurring) continue;
       if (NEWSLETTER_RE.test(fast(b)) && !/(₹|rs\.?|inr)\s*[\d,]+[^.\n]{0,12}(\/|per\s+|a\s+)(mo|month|yr|year|week)/i.test(offer)) continue;
@@ -883,8 +930,11 @@
     }
     if (hard.length) {
       const worst = hard.reduce((a, b) => (a.ratio < b.ratio ? a : b));
+      // Two independent signals -- faint AND small -- corroborate; one alone
+      // (however strong) is indicative, as on the server.
+      const twoSignals = hard.some((h) => h.ratio < 4.5 && h.size < 11);
       out.findings.push({
-        code: "DP-09", tier: "corroborated",
+        code: "DP-09", tier: twoSignals ? "corroborated" : "indicative",
         title: `${hard.length} "sponsored" label${hard.length === 1 ? " is" : "s are"} hard to see`,
         detail: `The label that marks a paid placement is drawn at ${worst.size.toFixed(0)}px and ` +
           `${worst.ratio.toFixed(1)}:1 contrast, so the ad reads like an ordinary result.`,

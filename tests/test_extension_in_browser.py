@@ -460,6 +460,17 @@ def test_a_no_thanks_faded_with_opacity_is_caught(ctx, fresh, site):
     assert float(f["evidence"]["decline_contrast"].split(":")[0]) < 3.0, f
 
 
+def test_a_bag_product_page_is_a_product_page(ctx, fresh, site):
+    """"Laptop Bag" in the heading and "Customer reviews" below it made the
+    extension treat a product page as a cart: no price check, no journey.
+    Promotional "Don't miss out" buttons are not confirmshaming, and an
+    opacity:0 quick-view is not on screen at all."""
+    fresh.goto(f"{site}/shop/laptop-bag.html")
+    r = results_for(ctx, "laptop-bag.html", want=lambda r: r.get("page") == "product")
+    assert r.get("page") == "product" and r["history"]["current"] == "₹1,499", r
+    assert not {"DP-03", "DP-06", "DP-09"} & set(codes(r)), r["findings"]
+
+
 def test_hard_to_see_sponsored_labels_and_readable_ones(ctx, fresh, site):
     fresh.goto(f"{site}/search/results.html")
     r = results_for(ctx, "search/results.html", want=lambda r: "DP-09" in codes(r))

@@ -103,7 +103,10 @@ _PAYABLE = re.compile(
 # silenced DP-08 on exactly the checkouts it exists for.
 _NOT_A_TOTAL = re.compile(
     r"\b(savings?|saved|save|discounts?|cash\s*back|off|rewards?|points|coins|m\.?r\.?p\.?|"
-    r"you\s+saved|total\s+(items?|qty|quantity))\b", re.IGNORECASE)
+    r"you\s+saved|total\s+(items?|qty|quantity)|"
+    # "Total GST ₹82" / "Total fees ₹109" under the real total: a component.
+    r"total\s+(tax(es)?|gst|vat|cess|fees?|charges?|surcharges?|shipping|delivery|handling|convenience|packaging))\b",
+    re.IGNORECASE)
 
 
 # A FEE row: a fee noun ("Delivery fee", "Platform charge", "Convenience
@@ -114,6 +117,8 @@ _STANDALONE_AMOUNT = re.compile(
 # Payment-method headings and buttons that contain "to pay" / "pay".
 _PAY_HEADING = re.compile(r"\b(how|ways?|choose|select|proceed|continue|options?|method)\b[^\n]{0,20}\bto\s+pay\b"
                           r"|\bproceed\s+to\b", re.IGNORECASE)
+
+_WORTH_RE = re.compile(r"\b(?:worth|valued\s+at|mrp)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", re.IGNORECASE)
 
 _FEE_WORDS = re.compile(
     r"\b(fees?|charges?|surcharge|tax(es)?|gst|cess)\b"
@@ -228,8 +233,26 @@ def _named_as_a_charge(name: str, text: str) -> bool:
         if re.match(r"(\s+(fees?|charges?))?\s*[:\-–]?\s*(free|nil|waived|included|inclusive|"
                     r"(?:[₹$€£]|rs\.?|inr)\s*0(?![\d.,]))", after):
             continue
-        return True
+        # A name that is itself a charge ("Convenience fee", "GST") is
+        # disclosed by being named. A bare word ("Delivery") is only a charge
+        # when the page puts a price or charge wording next to it: "Delivery
+        # to 452001", "Check delivery" and "Home delivery" disclose nothing.
+        if _CHARGE_NOUN.search(name):
+            return True
+        # The price must belong to THIS mention: in the same clause after it
+        # ("Delivery ₹49"), or right before it ("+ ₹49 delivery"). The
+        # product's own "₹299." earlier in the sentence is not it.
+        clause = re.split(r"[\n;|•·]|\.(?!\d)", after, maxsplit=1)[0]
+        if (_POSITIVE_MONEY.search(clause)
+                or re.search(_POSITIVE_MONEY.pattern + r"\s*(?:for\s+|towards\s+)?$", before, re.IGNORECASE)
+                or re.match(r"\s*(\s(fees?|charges?|cost|extra|additional|applicable|chargeable)\b|\s*[:\-–]?\s*\+)", after)
+                or re.search(r"(\+|\b(plus|extra|additional|applicable))\s*$", before)):
+            return True
     return False
+
+
+_CHARGE_NOUN = re.compile(r"\b(fees?|charges?|tax(es)?|gst|surcharges?|cess)\b", re.IGNORECASE)
+_POSITIVE_MONEY = re.compile(r"(?:[₹$€£]|\brs\.?|\binr)\s*(?:[1-9][\d,]*(?:\.\d+)?|0\.\d*[1-9])", re.IGNORECASE)
 
 
 def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
@@ -387,8 +410,12 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                 amount = parse_money(label)
                 # Free or ₹0: a complimentary extra adds nothing to the bill
                 # ("Free Gift Wrap (₹0)", "Complimentary 1-year Warranty").
-                positive = [a for a in re.findall(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*([\d,]+(?:\.\d+)?)", label, re.IGNORECASE)
+                # "worth ₹99" is the value of something given free, not a charge.
+                priced = _WORTH_RE.sub(" ", label)
+                positive = [a for a in re.findall(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*([\d,]+(?:\.\d+)?)", priced, re.IGNORECASE)
                             if float(a.replace(",", "") or 0) > 0]
+                if not positive and _WORTH_RE.search(label):
+                    amount = 0.0
                 if not positive and (amount == 0 or re.search(r"\b(free|complimentary|included|no\s+charge)\b",
                                                                 label, re.IGNORECASE)):
                     continue
@@ -883,6 +910,9 @@ def detect_bait_and_switch(trace: FunnelTrace) -> List[Violation]:
             # An add-on's own price ("Add 2-year warranty ₹49"), an EMI or a
             # price lock is not a promise about the NEXT page's price: the
             # crawler followed "Add to cart", not the warranty button.
+            # ...nor is a coupon, wallet or reward amount ("Apply ₹50 coupon").
+            if BENEFIT_RE.search(text) or re.search(r"\b(voucher|redeem|earn|bonus|gift\s*card)\b", text, re.IGNORECASE):
+                continue
             if PAID_ADDON_RE.search(text) or EMI_RE.search(text) or re.search(
                     r"\b(lock|freeze|hold)\s+(the\s+|this\s+)?(price|fare)\b", text, re.IGNORECASE):
                 continue
