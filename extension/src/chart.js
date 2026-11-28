@@ -56,7 +56,11 @@
     // Recessive frame: baseline and two value ticks, no grid.
     svg.append(node("line", { x1: L, x2: W - R, y1: H - B, y2: H - B, class: "pc-axis" }));
     svg.append(node("text", { x: L - 6, y: y(hi - pad) + 4, "text-anchor": "end", class: "pc-label" }, C.formatINR(Math.round(hi - pad))));
-    svg.append(node("text", { x: L - 6, y: y(lo + pad) + 4, "text-anchor": "end", class: "pc-label" }, C.formatINR(Math.round(lo + pad))));
+    // Every price the same: one tick, not two identical labels drawn on top
+    // of each other.
+    if (Math.round(hi - pad) !== Math.round(lo + pad)) {
+      svg.append(node("text", { x: L - 6, y: y(lo + pad) + 4, "text-anchor": "end", class: "pc-label" }, C.formatINR(Math.round(lo + pad))));
+    }
     svg.append(node("text", { x: L, y: H - 6, class: "pc-label" }, day(t0)));
     svg.append(node("text", { x: W - R, y: H - 6, "text-anchor": "end", class: "pc-label" }, day(pts[pts.length - 1].t)));
 

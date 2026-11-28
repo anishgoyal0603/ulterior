@@ -495,6 +495,46 @@ def test_a_plan_card_that_mentions_emi_is_still_a_subscription(ctx, fresh, site)
     assert "DP-05" in codes(r), r["findings"]
 
 
+def test_label_notes_upi_offers_and_threshold_perks_are_read_right(ctx, fresh, site):
+    """"Order Total (You save ₹100)" beside ₹457 is ₹457; "Delivery fee (Save
+    ₹40)" beside FREE is no fee; "Use UPI to pay and get ₹50 cashback" is
+    not the total; "Free Gift Wrap (on orders above ₹499)" adds nothing."""
+    fresh.goto(f"{site}/shop/labels-product.html")
+    results_for(ctx, "labels-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/labels-checkout.html")
+    r = results_for(ctx, "labels-checkout.html", want=lambda r: "DP-08" in codes(r))
+    assert r["total"]["value"] == "₹457", r.get("total")
+    drip = next(f for f in r["findings"] if f["code"] == "DP-08")
+    assert "Delivery" not in drip["detail"] and "₹158 of the ₹158" in drip["detail"], drip
+    assert "DP-02" not in codes(r), r["findings"]
+
+
+def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):
+    fresh.goto(f"{site}/shop/multi-product.html")
+    results_for(ctx, "multi-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/multi-cart.html")
+    r = results_for(ctx, "multi-cart.html", want=lambda r: r.get("notes"))
+    assert not any("matches the price" in n["text"] for n in r["notes"]), r["notes"]
+
+
+def test_a_hash_jump_keeps_the_results_of_a_page_scanned_by_hand(ctx, fresh, site):
+    page = fresh
+    page.goto(f"{site}/plain/page.html")
+    page.wait_for_timeout(1200)
+    r = results_for(ctx, "plain/page.html", wait_ms=800)
+    popup = open_popup(ctx, r["tabId"])
+    popup.click("#scan")
+    r = results_for(ctx, "plain/page.html", want=lambda r: "DP-02" in codes(r))
+    popup.close()
+    page.evaluate("location.hash = 'details'")
+    page.evaluate("history.replaceState(null, '', location.pathname + '?utm_source=mail#details')")
+    page.wait_for_timeout(800)
+    r = results_for(ctx, "plain/page.html", wait_ms=800)
+    assert r and "DP-02" in codes(r), r
+
+
 def test_hard_to_see_sponsored_labels_and_readable_ones(ctx, fresh, site):
     fresh.goto(f"{site}/search/results.html")
     r = results_for(ctx, "search/results.html", want=lambda r: "DP-09" in codes(r))

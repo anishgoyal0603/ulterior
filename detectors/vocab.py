@@ -21,7 +21,9 @@ RECURRING_BILLING_TERMS = [
     r"\bauto[\s-]?renew(s|al|ing)?\b",
     r"\brecurring\b",
     r"\bsubscription\b",
-    r"\bsubscribe\b",
+    # Not bare "subscribe": "Subscribe to our newsletter" and "Subscribe for
+    # priority shipping ₹49" are not repeating charges (the extension never
+    # had it either).
     r"\bper\s+(month|year|week)\b",
     r"/\s*(mo|month|yr|year|week)\b",
     r"\bmonthly\b", r"\byearly\b", r"\bannually\b",

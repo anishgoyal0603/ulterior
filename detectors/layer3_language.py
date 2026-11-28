@@ -81,6 +81,7 @@ GUILT_PATTERNS = [
     r"\baccept (all )?(the )?risk\b",
     r"\bwithout (a )?(protection|insurance|discount)\b",
     r"\bi'?ll (risk|let this offer|be the last)\b",
+    r"\b(i'?ll|i will) take (the|my) (risk|chances?)\b", r"\bunprotected\b",   # as in the extension
     r"pay(ing)?\s*full price",
     r"like (paying )?full price",
     r"\bdon'?t\s+mind\s+miss(ing)?\s+out\b",

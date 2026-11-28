@@ -302,5 +302,20 @@ test("affiliates alone are not marketing; a pay button starts with pay", () => {
   assert.strictEqual(C.PAY_BUTTON_RE.test("Proceed to pay"), true);
 });
 
+// --- ninth code review (November 2026) ------------------------------------
+test("a zero fee with paise is still zero", () => {
+  assert.strictEqual(C.disclosesCharges("Delivery fee: \u20b90.00"), false);
+  assert.strictEqual(C.disclosesCharges("\u20b90.00 delivery fee"), false);
+  assert.strictEqual(C.disclosesCharges("Delivery fee \u20b940"), true);
+});
+
+test("payment offers are not totals; a lower total is not a match", () => {
+  const prio = (s) => C.TOTAL_LABELS.findIndex((r) => r.test(s));
+  assert.strictEqual(prio("Use UPI to pay and get \u20b950 cashback"), -1);
+  assert.ok(prio("To pay") >= 0);
+  assert.strictEqual(C.judgeJourney({ price: 2999 }, 3258, 2, [{ value: 60 }], 0).kind, "lower");
+  assert.strictEqual(C.judgeJourney({ price: 4599 }, 4599, 1, [], 0).kind, "match");
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

@@ -120,6 +120,11 @@ _STANDALONE_AMOUNT = re.compile(
 _PAY_HEADING = re.compile(r"\b(how|ways?|choose|select|proceed|continue|options?|method)\b[^\n]{0,20}\bto\s+pay\b"
                           r"|\bproceed\s+to\b", re.IGNORECASE)
 
+def _is_instalment(text: str) -> bool:
+    return bool(EMI_RE.search(text or "") or re.search(
+        r"/\s*(?:mo|month|yr|year)\b|\bper\s+(?:month|year)\b", text or "", re.IGNORECASE))
+
+
 _WORTH_RE = re.compile(r"\b(?:worth|valued\s+at|mrp)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", re.IGNORECASE)
 
 _FEE_WORDS = re.compile(
@@ -149,11 +154,13 @@ def _stated_total(state: "PageState") -> Optional[float]:
         # Parenthetical notes are not the label: "Order Total (₹100 off):
         # ₹457" is a total of ₹457. Testing the whole line for "off" skipped
         # it, and reading its first amount gave ₹100.
-        line = re.sub(r"\([^)]*\)", " ", raw_line)
-        # An instalment line ("Or you pay ₹152/month with No-Cost EMI") is not
-        # the order total, whatever payable wording it uses.
-        if EMI_RE.search(line) or re.search(r"/\s*(?:mo|month|yr|year)\b|\bper\s+(?:month|year)\b", line, re.IGNORECASE):
+        # An instalment line ("Or you pay ₹152/month with No-Cost EMI", "You
+        # pay ₹152 (No-Cost EMI)") is not the order total, whatever payable
+        # wording it uses. Tested on the RAW line: the EMI note is often the
+        # part in brackets.
+        if _is_instalment(raw_line):
             continue
+        line = re.sub(r"\([^)]*\)", " ", raw_line)
         is_sub = bool(_SUBTOTAL.search(line))
         if not is_sub and not _FINAL_TOTAL.search(line):
             continue
@@ -162,7 +169,8 @@ def _stated_total(state: "PageState") -> Optional[float]:
         amount = parse_money(line)
         if _PAY_HEADING.search(line) and not amount:
             continue          # "Choose how to pay": a heading, not a total
-        if not amount and i + 1 < len(lines) and _STANDALONE_AMOUNT.match(lines[i + 1]):
+        if (not amount and i + 1 < len(lines) and _STANDALONE_AMOUNT.match(lines[i + 1])
+                and not _is_instalment(lines[i + 1])):
             # <div><span>Total</span><span>₹457</span></div> renders as two
             # lines: the label on one, the amount on the next. The next line
             # must be ONLY an amount: "Choose how to pay" over "Wallet balance
@@ -229,7 +237,7 @@ def _named_as_a_charge(name: str, text: str) -> bool:
             continue
         # "Inclusive of all delivery charges", "Including convenience fee",
         # "₹0 delivery fee": the charge is said to be nothing extra.
-        if re.search(r"\b(incl\.?|inclusive(\s+of)?|including|includes?)\b[^.\n]*$|(?:[₹$€£]|rs\.?|inr)\s*0(?![\d.,])\s*$", before):
+        if re.search(r"\b(incl\.?|inclusive(\s+of)?|including|includes?)\b[^.\n]*$|(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,])\s*$", before):
             continue
         # Mentions of the word that are not a charge: a payment method ("Cash
         # on Delivery"), a speed or date ("Express delivery", "Delivery by
@@ -241,7 +249,7 @@ def _named_as_a_charge(name: str, text: str) -> bool:
         if re.match(r"\s+(by|in|on|within|date|time|address|available|options?|details|status|tracking)\b", after):
             continue
         if re.match(r"(\s+(fees?|charges?))?\s*(?:is|are)?\s*[:\-–]?\s*(free|nil|waived|included|inclusive|"
-                    r"(?:[₹$€£]|rs\.?|inr)\s*0(?![\d.,]))", after):
+                    r"(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,]))", after):
             continue
         # A name that is itself a charge ("Convenience fee", "GST") is
         # disclosed by being named. A bare word ("Delivery") is only a charge
@@ -425,10 +433,13 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                 # Free or ₹0: a complimentary extra adds nothing to the bill
                 # ("Free Gift Wrap (₹0)", "Complimentary 1-year Warranty").
                 # "worth ₹99" is the value of something given free, not a charge.
-                priced = _WORTH_RE.sub(" ", label)
+                # ...nor is an order threshold ("Free Gift Wrap on orders above ₹499").
+                priced = re.sub(r"\b(?:on\s+)?orders?\s+(?:above|over|of|worth)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?"
+                                r"|\b(?:above|over|min(?:imum)?(?:\s+order)?)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?",
+                                " ", _WORTH_RE.sub(" ", label), flags=re.IGNORECASE)
                 positive = [a for a in re.findall(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*([\d,]+(?:\.\d+)?)", priced, re.IGNORECASE)
                             if float(a.replace(",", "") or 0) > 0]
-                if not positive and _WORTH_RE.search(label):
+                if not positive and (_WORTH_RE.search(label) or priced != _WORTH_RE.sub(" ", label)):
                     amount = 0.0
                 if not positive and (amount == 0 or re.search(r"\b(free|complimentary|included|no\s+charge)\b",
                                                                 label, re.IGNORECASE)):
@@ -744,7 +755,8 @@ def _extract_urgent_value(text: str, pattern: str) -> str:
         # deadline. See _DEADLINE_PATTERNS: next to a seats-left message, a
         # clock is a departure time.
         if _is_deadline_pattern(pattern):
-            clock = _find_clock(text[m.start():m.end() + 24])
+            # Far enough for "04 hours 22 minutes 18 seconds", not past the line.
+            clock = _find_clock(text[m.start():m.end() + 48].split("\n")[0])
             if clock:
                 return clock
         # A COUNT, though, must be inside the phrase itself ("only 2 left").
@@ -764,7 +776,7 @@ def _urgency_value_kind(text: str, patterns: List[str]) -> str:
     kind = ""
     for pattern in patterns:
         for m in re.finditer(pattern, text, re.IGNORECASE):
-            if _is_deadline_pattern(pattern) and _find_clock(text[m.start():m.end() + 24]):
+            if _is_deadline_pattern(pattern) and _find_clock(text[m.start():m.end() + 48].split("\n")[0]):
                 return "countdown"
             if _count_in(m.group(0)):
                 kind = "count"
@@ -943,7 +955,7 @@ def detect_bait_and_switch(trace: FunnelTrace) -> List[Violation]:
             # next page will charge -- unless it is itself a buy button.
             if claimed <= 0:
                 continue
-            if (re.search(r"\b\d+\s*items?(\(s\))?\s*[-–]|\b(?:my\s+|view\s+|shopping\s+)?(?:cart|bag|basket)\b", text, re.IGNORECASE)
+            if (re.search(r"\b\d+\s*items?(?:\(s\))?\b|\b(?:my\s+|view\s+|shopping\s+)?(?:cart|bag|basket)\b", text, re.IGNORECASE)
                     and not re.search(r"\b(book|buy|pay|order)\b", text, re.IGNORECASE)):
                 continue
             promises.append((btn, claimed))

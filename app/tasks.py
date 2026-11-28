@@ -42,6 +42,7 @@ from .privacy import redact, redact_evidence, redact_list
 from .integrity import build_manifest
 from . import config
 from sqlalchemy import func
+from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 from detectors.coverage import assess_coverage
 from .ssrf_guard import validate_target_url, UnsafeURLError
@@ -444,6 +445,7 @@ def recover_jobs(dispatch_pending: bool = True) -> dict:
     stale_before_naive = stale_before.replace(tzinfo=None)
     requeued, failed, started = 0, 0, 0
     with SessionLocal() as db:
+        stale = []
         for job in db.query(AuditJob).filter(AuditJob.status == "running").all():
             last = _as_aware(job.heartbeat_at) or _as_aware(job.created_at)
             if last is None or last > stale_before:
@@ -451,22 +453,41 @@ def recover_jobs(dispatch_pending: bool = True) -> dict:
             with _queued_lock:
                 if job.id in _queued:
                     continue        # this process is still working on it
-            if not job.request_json:
-                job.status, job.completed_at = "failed", now
-                job.error_message = "The server restarted while this audit was running. Please run it again."
-                failed += 1
-            elif job.cancel_requested:
-                job.status, job.completed_at = "cancelled", now
-                job.error_message = "Cancelled. The worker stopped before it finished."
-            elif (job.attempts or 0) >= config.JOB_MAX_ATTEMPTS:
-                job.status, job.completed_at = "failed", now
-                job.error_message = (f"The audit worker stopped {job.attempts} times while running this "
-                                     "audit, so it was not retried again. Please run it again later.")
-                failed += 1
+            stale.append((job.id, job.heartbeat_at, job.attempts, bool(job.request_json), bool(job.cancel_requested)))
+        db.expunge_all()
+
+        # Each change is ONE conditional UPDATE: only if the row is still the
+        # same stale "running" row this sweep read (same heartbeat, same
+        # attempt). With several workers sweeping, a plain read-modify-write
+        # let one worker put a job another had just re-claimed (or finished)
+        # back to "pending" -- and two browsers then ran the same audit.
+        for jid, heartbeat_at, attempts, has_request, cancel_requested in stale:
+            if not has_request:
+                values = {"status": "failed", "completed_at": now,
+                          "error_message": "The server restarted while this audit was running. Please run it again."}
+                kind = "failed"
+            elif cancel_requested:
+                values = {"status": "cancelled", "completed_at": now,
+                          "error_message": "Cancelled. The worker stopped before it finished."}
+                kind = "cancelled"
+            elif (attempts or 0) >= config.JOB_MAX_ATTEMPTS:
+                values = {"status": "failed", "completed_at": now,
+                          "error_message": (f"The audit worker stopped {attempts} times while running this "
+                                            "audit, so it was not retried again. Please run it again later.")}
+                kind = "failed"
             else:
-                job.status = "pending"
-                requeued += 1
-        db.commit()
+                values = {"status": "pending"}
+                kind = "requeued"
+            same_row = [AuditJob.id == jid, AuditJob.status == "running",
+                        AuditJob.heartbeat_at.is_(None) if heartbeat_at is None else AuditJob.heartbeat_at == heartbeat_at,
+                        AuditJob.attempts.is_(None) if attempts is None else AuditJob.attempts == attempts]
+            changed = db.execute(sa_update(AuditJob).where(*same_row).values(**values)).rowcount
+            db.commit()
+            if changed == 1:
+                if kind == "requeued":
+                    requeued += 1
+                elif kind == "failed":
+                    failed += 1
 
         if dispatch_pending:
             # Close the ones that can never run FIRST, then list what to start.

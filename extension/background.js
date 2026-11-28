@@ -253,7 +253,7 @@ ext.runtime.onStartup.addListener(scheduleWatchCheck);
 ext.alarms.onAlarm.addListener((a) => { if (a.name === "ulterior-watch") runWatchCheck(); });
 
 ext.tabs.onRemoved.addListener((tabId) => {
-  ext.storage.session.remove("tab:" + tabId).catch(() => {});
+  ext.storage.session.remove(["tab:" + tabId, "page:" + tabId]).catch(() => {});
 });
 
 // Leaving the site clears that tab's results, so the popup never shows
@@ -282,7 +282,16 @@ ext.tabs.onUpdated.addListener(async (tabId, info) => {
   // script runs (Ulterior's own /dashboard/ after its /storefront/, or away
   // from a page scanned by hand): the old findings would otherwise stay on
   // the badge and in the popup for a page they do not describe.
-  if (got[key] && (got[key].site !== site || !autoRuns(info.url))) {
+  // The page (origin + path) this tab was last on. A "#specs" jump or a
+  // replaceState that only tidies the query string is the SAME page: its
+  // results stay, even on a site scanned by hand.
+  let page = "";
+  try { const u = new URL(info.url); page = u.origin + u.pathname; } catch (e) { /* about: pages */ }
+  const pageKey = "page:" + tabId;
+  const prevPage = ((await ext.storage.session.get(pageKey).catch(() => ({}))) || {})[pageKey];
+  await ext.storage.session.set({ [pageKey]: page }).catch(() => {});
+  const samePage = prevPage !== undefined && prevPage === page;
+  if (got[key] && (got[key].site !== site || (!autoRuns(info.url) && !samePage))) {
     await ext.storage.session.remove(key).catch(() => {});
     ext.action.setBadgeText({ tabId, text: "" }).catch(() => {});
   }

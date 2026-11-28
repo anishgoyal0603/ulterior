@@ -226,7 +226,10 @@
 
   function amountForLabel(labelEl) {
     // The label's own amount ("Total ₹457"), unless it is only a condition.
-    const own = C.parseAmounts(textOf(labelEl).replace(THRESHOLD_CLAUSE_RE, " "));
+    // ...and never a note in brackets: "Order Total (You save ₹100)",
+    // "Delivery fee (Save ₹40)", "₹457 (incl. ₹82 GST)" -- the note's figure
+    // is a saving, a tax or a condition, not this row's amount.
+    const own = C.parseAmounts(textOf(labelEl).replace(THRESHOLD_CLAUSE_RE, " ").replace(/\([^)]*\)/g, " "));
     if (own.length) return own[own.length - 1].value;
     let row = labelEl.parentElement;
     for (let i = 0; row && i < 3; i++, row = row.parentElement) {
@@ -284,6 +287,11 @@
         // payment-method heading ("Choose how to pay"): both outranked
         // "Order Total ₹457" and replaced it.
         if (EMI_RE.test(text) || /\/\s*(?:mo|month|yr|year)\b|\bper\s+(?:month|year)\b/i.test(text)) continue;
+        // A payment offer, not a total: "Use UPI to pay and get ₹50
+        // cashback", "Scan QR to pay & save ₹100", "With HDFC card you pay
+        // ₹399" all matched "to pay" / "you pay" and outranked "Order Total".
+        if (priority <= 5 && /\b(cash\s*back|save|saving|discount|coupon|off|upi|wallet|bank|card|scan|qr|instant|effective|offer)\b/i
+              .test(text.replace(/\([^)]*\)/g, " "))) continue;
         if (/\b(?:how|ways?|choose|select|options?|method)\b[^.\n]{0,20}\bto\s+pay\b/i.test(text)
             && !C.parseAmounts(text).length) continue;
         const row = el.parentElement ? textOf(el.parentElement) : "";
@@ -469,7 +477,9 @@
       const label = labelTextFor(el);
       if (!label) return;
       // "worth ₹99" is the value of something given free, not its price.
-      const amounts = C.parseAmounts(label.replace(WORTH_RE, " ")).filter((a) => a.value > 0);
+      // ...nor is an order threshold ("Free Gift Wrap on orders above ₹499").
+      const priced = label.replace(WORTH_RE, " ").replace(THRESHOLD_CLAUSE_RE, " ");
+      const amounts = C.parseAmounts(priced).filter((a) => a.value > 0);
       const isRadio = el.type === "radio" || el.getAttribute("role") === "radio";
 
       // Preferences and benefits first: a wallet balance or "notify me" is
@@ -758,7 +768,11 @@
     // be one row -- otherwise item 1 could take item 2's quantity.
     const rows = [];
     for (let row = el, i = 0; row && i < 4; i++, row = row.parentElement) {
-      if (i > 0 && (fast(row).length > 300 || row.querySelectorAll(QTY_CONTROL).length > 1)) break;
+      // Stop before a container that is no longer ONE item: too long, two
+      // quantity controls, a total line, or more than one separate price.
+      if (i > 0 && (fast(row).length > 300 || row.querySelectorAll(QTY_CONTROL).length > 1
+                    || C.TOTAL_LABELS.some((re) => re.test(fast(row)))
+                    || amountNodes(row, 6).filter((a) => !a.struck).length > 1)) break;
       rows.push(row);
     }
     // The quantity CONTROL first, anywhere in that row: it is what the shop

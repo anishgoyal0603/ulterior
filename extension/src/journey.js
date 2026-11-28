@@ -166,6 +166,12 @@
       out.notes.push({ kind: "ok", text: `The total (${C.formatINR(scan.total.value)}) matches the price you ` +
         `picked${qty > 1 ? ` for ${qty}` : ""} (${C.formatINR(verdict.expected)})` +
         (verdict.addOnSum ? " plus the items flagged above." : ". No price was added along the way.") });
+    } else if (verdict.kind === "lower" && !several) {
+      // One item, and the total came out below the price picked: a wallet,
+      // a coupon or a sale. Nothing was added.
+      out.notes.push({ kind: "ok", text: `The total (${C.formatINR(scan.total.value)}) is ` +
+        `${C.formatINR(-verdict.diff)} less than the price you picked` +
+        `${qty > 1 ? ` for ${qty}` : ""} (${C.formatINR(verdict.expected)}). No price was added along the way.` });
     } else if (several && verdict.kind !== "drip") {
       // Only when the named fees do NOT explain the rise: two of the same
       // item plus fees that account for the whole difference is still drip

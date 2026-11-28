@@ -97,7 +97,7 @@
   // the one whose amount is treated as the total.
   const TOTAL_LABELS = [
     /\b(total\s+)?amount\s+payable\b/i, /\btotal\s+payable\b/i, /\bnet\s+payable\b/i,
-    /\byou(\s+will)?\s+pay\b/i, /\bamount\s+to\s+(be\s+)?paid\b/i, /\bto\s+pay\b/i,
+    /\byou(\s+will)?\s+pay\b/i, /\bamount\s+to\s+(be\s+)?paid\b/i, /^\s*(?:net\s+|total\s+|amount\s+)?to\s+pay\b/i,
     /कुल\s*(देय\s*)?(राशि|देय|भुगतान|योग)/, /(देय|भुगतान)\s*राशि/,
     /\bgrand\s+total\b/i, /\bfinal\s+(amount|price|total)\b/i, /\border\s+total\b/i,
     /\btotal\s+(amount|price|fare|cost)\b/i, /^\s*total\s*:?\s*$/i,
@@ -224,9 +224,9 @@
     // "All fees included", "Delivery charges are included"
     "\\b(fees?|charges?)\\s+(are\\s+)?(included|inclusive|waived)\\b",
     // "Delivery charges: FREE", "Fee ₹0", "Delivery charges: Rs. 0"
-    "\\b(fees?|charges?)\\s*[:\\-–]?\\s*(free|nil|waived|(₹|rs\\.?|inr)\\s*0(?![\\d.,])|0(?![\\d.,]))",
+    "\\b(fees?|charges?)\\s*[:\\-–]?\\s*(free|nil|waived|(₹|rs\\.?|inr)\\s*0+(?:\\.0+)?(?![\\d.,])|0+(?:\\.0+)?(?![\\d.,]))",
     // "₹0 delivery fee"
-    "(₹|rs\\.?|inr)\\s*0(?![\\d.,])\\s+(\\w+\\s+)?(fees?|charges?)\\b",
+    "(₹|rs\\.?|inr)\\s*0+(?:\\.0+)?(?![\\d.,])\\s+(\\w+\\s+)?(fees?|charges?)\\b",
   ].join("|"), "gi");
   const DISCLOSES_CHARGES_RE = /\b(fees?|charges?|excl\.?|exclusive\s+of|plus\s+taxes)\b|\+\s*(₹|rs\.?\s*\d)/i;
   function disclosesCharges(text) {
@@ -463,7 +463,7 @@
    *   fees   -- [{label, value}] named fee lines found on the checkout page
  *   addOns -- the total of add-ons found pre-selected on this page
    *
-   * Returns {kind: "match" | "drip" | "unexplained" | "disclosed", ...}.
+   * Returns {kind: "match" | "lower" | "drip" | "unexplained" | "disclosed", ...}.
    * Only "drip" becomes a finding. The others are shown as notes, because a
    * higher total that we cannot tie to named fees could be the shopper's own
    * choices (a seat, a meal, a bigger size), and saying otherwise would be a
@@ -479,6 +479,10 @@
     const tolerance = Math.max(1, expected * 0.02);
     const feeSum = (fees || []).reduce((s, f) => s + (f.value > 0 ? f.value : 0), 0);
     const base = { expected, total, diff, feeSum, qty, addOnSum, start: start.price };
+    // Well BELOW what was picked is not a "match": the total was not compared
+    // with like for like (a cheaper second item, a wallet or coupon). Saying
+    // it matched hid fees on a multi-item cart.
+    if (diff < -tolerance) return Object.assign({ kind: "lower" }, base);
     if (diff <= tolerance) return Object.assign({ kind: "match" }, base);
     if (start.disclosed) return Object.assign({ kind: "disclosed" }, base);
     if (feeSum > 0 && feeSum >= diff * 0.5) return Object.assign({ kind: "drip" }, base);

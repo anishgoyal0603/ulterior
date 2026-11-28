@@ -294,10 +294,10 @@ def detect_subscription_trap(trace: FunnelTrace) -> List[Violation]:
     # (a) recurring terms disclosed late
     offer_state, offer_index = _first_commitment_state(trace)
     if offer_state is not None:
-        offer_disclosure = _matches_any(_without_emi_lines(offer_state.full_text), RECURRING_BILLING_TERMS)
+        offer_disclosure = _matches_any(_billing_text(offer_state.full_text), RECURRING_BILLING_TERMS)
         if not offer_disclosure:
             for later in trace.states[offer_index + 1:]:
-                late_disclosure = _matches_any(_without_emi_lines(later.full_text), RECURRING_BILLING_TERMS)
+                late_disclosure = _matches_any(_billing_text(later.full_text), RECURRING_BILLING_TERMS)
                 if late_disclosure:
                     violations.append(Violation(
                         pattern_code="DP-05", pattern_name=BY_CODE["DP-05"].name,
@@ -364,7 +364,7 @@ def detect_subscription_trap(trace: FunnelTrace) -> List[Violation]:
     # compliant corpus already covers.
     has_recurring = (
         offer_state is not None
-        and any(_matches_any(_without_emi_lines(s.full_text), RECURRING_BILLING_TERMS) for s in trace.states)
+        and any(_matches_any(_billing_text(s.full_text), RECURRING_BILLING_TERMS) for s in trace.states)
     )
     if has_recurring and not cancel_steps:
         route_found = False
@@ -477,6 +477,15 @@ def _text_near_button(state, button, chars: int = 400, occurrence: int = 0, tota
 _EMI_LINE = re.compile(r"\b(emi|emis|instal+ments?|pay later|no[\s-]cost)\b", re.IGNORECASE)
 
 
+def _billing_text(text: str) -> str:
+    """The text a recurring-charge disclosure is looked for in: without EMI
+    lines and without newsletter / mailing-list lines. A footer "Get our
+    monthly newsletter" on the checkout of a one-time purchase is not a late
+    disclosure of a subscription."""
+    return "\n".join(ln for ln in _without_emi_lines(text).splitlines()
+                     if not _matches_any(ln, NON_COMMITMENT_SUBSCRIBE))
+
+
 def _without_emi_lines(text: str) -> str:
     """Drop instalment lines: "EMI from ₹200 monthly" is a way to pay for one
     purchase, not a recurring subscription, and read as one it made a
@@ -527,7 +536,10 @@ def _first_commitment_state(trace: FunnelTrace):
                 return state, index
             if _matches_any(near, NON_COMMITMENT_SUBSCRIBE):
                 continue
-            if weak and not _PLAN_CONTEXT.search(text):
+            # A plan must be talked about NEAR this button: a "Prime
+            # Membership ₹149/month" banner elsewhere does not make an
+            # ordinary "Join now" a subscription offer.
+            if weak and not _PLAN_CONTEXT.search(near):
                 continue
             if _matches_any(text, NON_COMMITMENT_SUBSCRIBE) and not _RECURRING_PRICE_RE.search(text):
                 continue
