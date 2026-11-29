@@ -10,7 +10,7 @@ from fastapi import Path as PathParam, Query, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func
 
 from detectors.taxonomy import coverage_summary
@@ -448,7 +448,9 @@ def list_audits(
     eventually time out on its own audit list, and the dashboard calls this on
     every page load.
     """
+    # The violations in one extra query, not one query per audit (N+1).
     jobs = (_visible(db.query(models.AuditJob), caller)
+            .options(selectinload(models.AuditJob.violations))
             .order_by(models.AuditJob.created_at.desc())
             .offset(offset).limit(limit).all())
     return [_to_job_out(j) for j in jobs]

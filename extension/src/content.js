@@ -27,7 +27,14 @@
   // (path + query; a "#section" jump is the same page) and stops itself --
   // observer disconnected, overlay removed -- once the page changes.
   const MANUAL = !!root.__ulteriorManual;
-  const pageNow = () => location.pathname + location.search;
+  // The same page key as background.js pageOf(): path plus a product-id
+  // parameter only, so a replaceState that adds ?utm_source=... is still the
+  // scanned page (it used to stop the scan at once).
+  const pageNow = () => {
+    let id = "";
+    try { id = C.productIdParam(new URL(location.href)); } catch (e) { /* keep "" */ }
+    return location.pathname + (id ? "?" + id : "");
+  };
   let manualPage = MANUAL ? pageNow() : null;
   let observer = null;
   let stopped = false;
@@ -44,6 +51,7 @@
   function leftTheScannedPage() {
     if (!MANUAL || stopped || pageNow() === manualPage) return stopped;
     stopped = true;
+    root.__ulteriorStopped = true;       // journey.js stops reading clicks too
     if (observer) { observer.disconnect(); observer = null; }
     clearTimeout(scheduled);
     scheduled = null;
@@ -63,6 +71,7 @@
     dialogsShown: new Map(),             // signature -> element, pop-ups on screen at the last scan
     dialogClicks: new Map(),             // signature -> time of the person's last click inside it
     nagFinding: null,
+    historyClearedOn: null,              // the route where price history was just cleared
   };
 
   // A choice the person changed is theirs, not the shop's.
@@ -303,7 +312,9 @@
       if (product) {
         productTitle = C.clip(J.productName(), 120);
         const key = C.productKey(location.href, (document.querySelector("link[rel=canonical]") || {}).href);
-        if (state.settings.history) {
+        // Not straight after "Clear price history" on this same page: the
+        // refresh that clears the corner panel must not record the visit again.
+        if (state.settings.history && state.historyClearedOn !== routeKey()) {
           const claim = D.stockClaim();
           if (key) {
             history = await H.record(key, product.value, {
@@ -434,12 +445,21 @@
   // Pressing "Scan this page" again (the files are injected a second time):
   // the page it is pressed on is now the scanned page.
   root.__ulteriorScanNow = () => {
-    if (MANUAL) { manualPage = pageNow(); stopped = false; observe(); }
+    if (MANUAL) { manualPage = pageNow(); stopped = false; root.__ulteriorStopped = false; observe(); }
     lastSignature = "";
     return scan();
   };
 
   ext.runtime.onMessage.addListener((msg, _sender, reply) => {
+    // The popup cleared price history: redraw this page's results (corner
+    // panel, chart, verdict) without the cleared readings, and without
+    // recording this visit again until the shopper moves to another page.
+    if (msg && msg.type === "HISTORY_CLEARED") {
+      state.historyClearedOn = routeKey();
+      lastSignature = "";
+      scan().then(() => reply({ ok: true }));
+      return true;
+    }
     if (msg && msg.type === "RESCAN") {
       if (leftTheScannedPage()) { reply({ ok: false }); return false; }
       state.hidden = false;

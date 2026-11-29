@@ -11,7 +11,8 @@ import re
 from types import SimpleNamespace
 
 from .taxonomy import BY_CODE, PROVABLE, CORROBORATED, INDICATIVE, clamp_confidence
-from .vocab import BENEFIT_RE, DECLINE_CHOICE_RE, EMI_RE, PAID_ADDON_RE, is_recurring_label
+from .vocab import (BENEFIT_RE, DECLINE_CHOICE_RE, EMI_RE, NON_CHARGE_ACK_RE, PAID_ADDON_RE, UNPRICED_ADDON_RE,
+                    charges_something, is_recurring_label, positive_amounts, strip_non_charge_amounts)
 from capture.funnel_walker import FunnelTrace
 from capture.state_extractor import _MONEY_RE, PageState, format_money, money_symbol, parse_money
 
@@ -102,7 +103,11 @@ _PAYABLE = re.compile(
 # total; reading that as the last total turned a ₹457 order into ₹150 and
 # silenced DP-08 on exactly the checkouts it exists for.
 _NOT_A_TOTAL = re.compile(
+    # "Total Original Price ₹2,499" / "Total List Price" above "Subtotal
+    # ₹1,299": the price before the discount, not what is owed.
     r"\b(savings?|saved|save|discounts?|cash\s*back|off|rewards?|points|coins|m\.?r\.?p\.?|"
+    # Not bare "value": "Total Order Value ₹1,299" IS the total.
+    r"original\s+price|list\s+price|retail\s+(?:price|value)|worth|"
     r"you\s+saved|total\s+(items?|qty|quantity)|"
     # "Total GST ₹82" / "Total fees ₹109" under the real total: a component.
     r"total\s+(tax(es)?|gst|vat|cess|fees?|charges?|surcharges?|shipping|delivery|handling|convenience|packaging)|"
@@ -123,6 +128,12 @@ _PAY_HEADING = re.compile(r"\b(how|ways?|choose|select|proceed|continue|options?
 _PAYMENT_OFFER = re.compile(
     r"\b(cash\s*back|save|saving|savings|discount|coupon|off|upi|wallet|bank|card|scan|qr|instant|"
     r"effective|offer|paytm|gpay|phonepe|net\s*banking)\b", re.IGNORECASE)
+
+
+_PAY_OFFER_NOTE = re.compile(
+    r"\b(?:when|if)\s+(?:you\s+)?pay\b|\b(?:you|to)\s+pay\b[^\n]{0,40}\b(?:via|with|using|by)\b"
+    r"|\b(?:pay|paying)\s+(?:via|with|using|by)\s+(?:upi|card|wallet|paytm|gpay|phonepe|net\s*banking|\w+\s+bank)",
+    re.IGNORECASE)
 
 
 def _final_amount_after(line: str, first_money) -> Optional[float]:
@@ -147,8 +158,6 @@ def _final_amount_after(line: str, first_money) -> Optional[float]:
     return amount
 
 
-_BENEFIT_CAP = (r"(?:\bcover(?:age)?\s*(?:of|up\s*to|upto|worth|for)?|\bsum\s+insured\s*(?:of)?|"
-                r"\binsured\s+(?:for|up\s*to|upto)|\bup\s*to|\bupto)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?")
 
 _CURRENCY_ALIASES = {"rs": "₹", "rs.": "₹", "inr": "₹", "₨": "₹", "रु": "₹", "रु.": "₹", "rupees": "₹",
                      "usd": "$", "us$": "$", "us $": "$", "eur": "€", "gbp": "£"}
@@ -171,14 +180,20 @@ _QTY_RES = (
                re.IGNORECASE),
     # An item-row multiplier ("Tickets x 2", "× 3") -- not a dimension: the
     # "x" must start a word and must not follow a number ("20 x 15 cm").
-    re.compile(r"(?:^|(?<=\s))(?<!\d\s)(?<!\d)[x×]\s*(\d{1,2})\b"),
+    # The number must end the phrase (end of line or a separator), as in the
+    # extension's QTY_TEXT_RE, and what comes before the "x" must not be a
+    # measure: "70g x 12 Pack", "250ml x 6", "20cm x 15", "AA x 4 batteries".
+    re.compile(r"(?:^|(?<=[\s(]))(?<![\d.]\s)(?<!\d)(?<!\d[a-z]\s)(?<!\d[a-z]{2}\s)(?<!\b[A-Z]{2}\s)"
+               r"[x×]\s*(\d{1,2})(?![\d.])(?=\s*(?:[)·,|]|$))", re.MULTILINE),
 )
 # Words that make the number a limit, an offer or a capacity, not this
 # order's count (as in the extension's quantities(): NOT_BEFORE/NOT_AFTER).
-_QTY_NOT_BEFORE = re.compile(r"\b(only|just|up\s*to|upto|max(imum)?|min(imum)?|buy|over|under|above|below|"
+_QTY_NOT_BEFORE = re.compile(r"\b(only|just|last|up\s*to|upto|max(imum)?|min(imum)?|buy|over|under|above|below|"
                              r"at\s*least|any|get|serves|for\s+up\s+to|sleeps|fits|seats)\s*$", re.IGNORECASE)
 _QTY_NOT_AFTER = re.compile(r"^\s*(\+|or\s+more|left|remaining|available|in\s+stock|max|maximum|"
-                            r"(are\s+|have\s+|is\s+)?(viewing|watching|looking|booking|booked|bought|sold|seeing)|"
+                            r"found\s+this|rated|reviewed|at\s+this\s+(?:price|fare)|"
+                            r"(are\s+|have\s+|is\s+)?((currently|now|also|just|recently)\s+)?"
+                            r"(viewing|watching|looking|booking|booked|bought|sold|seeing)|"
                             r"(cm|mm|inch(es)?|in|ft|m|px)\b|[\"'])", re.IGNORECASE)
 _PER_UNIT_RE = re.compile(r"\b(?:per\s+(?:person|adult|passenger|ticket|traveller|traveler|seat|guest|item|unit)|each|/\s*(?:person|adult|pax))\b",
                           re.IGNORECASE)
@@ -237,7 +252,6 @@ def _is_instalment(text: str) -> bool:
         r"/\s*(?:mo|month|yr|year)\b|\bper\s+(?:month|year)\b", text or "", re.IGNORECASE))
 
 
-_WORTH_RE = re.compile(r"\b(?:worth|valued\s+at|mrp)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", re.IGNORECASE)
 
 _FEE_WORDS = re.compile(
     r"\b(fees?|charges?|surcharge|tax(es)?|gst|cess)\b"
@@ -291,6 +305,11 @@ def _stated_total(state: "PageState") -> Optional[float]:
         if (re.search(r"\b(?:you|to)\s+pay\b", label, re.IGNORECASE)
                 and not re.search(r"\b(?:total|payable)\b", label, re.IGNORECASE)
                 and _PAYMENT_OFFER.search(raw_line)):
+            continue
+        # "Total ₹299 - Save ₹50 when you pay via UPI": the offer's price,
+        # however the line starts. Ranking by the label alone let it replace
+        # a plain "Total: ₹457" of the same rank.
+        if (not _PAYABLE.search(label) and _PAY_OFFER_NOTE.search(raw_line)):
             continue
         amount = _final_amount_after(line, first_money) if first_money and label is not line else parse_money(line)
         if _PAY_HEADING.search(line) and amount is None:
@@ -581,21 +600,13 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                 # "worth ₹99" is the value of something given free, not a charge.
                 # ...nor is an order threshold ("Free Gift Wrap on orders above ₹499").
                 # ...nor a saving ("Save ₹100 with complimentary warranty").
-                priced = re.sub(r"\b(?:on\s+)?orders?\s+(?:above|over|of|worth)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?"
-                                r"|\b(?:above|over|min(?:imum)?(?:\s+order)?)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?"
-                                r"|\b(?:save|saving|savings|cash\s*back|discount|off)\s*(?:up\s*to\s*)?(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?"
-                                r"|(?:[₹$€£]|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?\s*(?:cash\s*back|off|discount|saved)\b"
-                                # ...nor a benefit cap: "Complimentary travel
-                                # insurance (cover up to ₹5,00,000)", "Free
-                                # screen protection up to ₹10,000".
-                                r"|" + _BENEFIT_CAP,
-                                " ", _WORTH_RE.sub(" ", label), flags=re.IGNORECASE)
-                # Prefix ("₹49", "Rs. 49") and suffix ("49/-", "10 USD") forms.
-                positive = [a for a in re.findall(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*([\d,]+(?:\.\d+)?)"
-                                                  r"|([\d,]+(?:\.\d+)?)\s*(?:/-|\b(?:usd|inr|eur|gbp)\b)",
-                                                  priced, re.IGNORECASE)
-                            for a in [a[0] or a[1]] if float(a.replace(",", "") or 0) > 0]
-                if not positive and (_WORTH_RE.search(label) or priced != _WORTH_RE.sub(" ", label)):
+                # One shared sanitiser (detectors/vocab.py), so DP-02 and
+                # DP-12 agree on what a control charges.
+                priced = strip_non_charge_amounts(label)
+                positive = positive_amounts(priced)
+                if positive:
+                    amount = positive[0]      # its price, not the saving before it
+                elif priced != label:
                     amount = 0.0
                 if not positive and (amount == 0 or re.search(r"\b(free|complimentary|included|no\s+charge)\b",
                                                                 label, re.IGNORECASE)):
@@ -613,6 +624,12 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                 # Warranty ₹299 (T&C apply)", "I agree to add insurance ₹199").
                 if BENEFIT_RE.search(label) and not is_paid_addon:
                     continue
+                # No price, and the label is an acknowledgement, card
+                # tokenisation or a document sent to you: not a purchase,
+                # whatever "protection" or "warranty" appear in it.
+                if not positive and NON_CHARGE_ACK_RE.search(label) and not UNPRICED_ADDON_RE.search(
+                        NON_CHARGE_ACK_RE.sub(" ", label)):
+                    continue
                 # A radio group is a required choice (shipping speed, payment
                 # method, size). Its default is basket sneaking only when the
                 # same group offers an explicit "no" the shop passed over.
@@ -621,13 +638,20 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                         and getattr(other, "group", "") == getattr(cb, "group", "")
                         and getattr(cb, "group", "")
                         and DECLINE_CHOICE_RE.search(other.label_text or "")
+                        # ...and it really is a "no": a peer with its own
+                        # price ("Flexi Fare (Free cancellation) ₹5,099") is a
+                        # dearer choice, and the cheaper default is not sneaked.
+                        and not charges_something(other.label_text or "")
                         for other in state.checkboxes):
                     continue
                 # A positive amount in any currency form ("₹199", "Rs. 199",
                 # "INR 199"); ₹0 and credits ("-₹50") are not charges.
+                # With no price, only an unambiguous paid extra ("Add travel
+                # insurance", "Donate to ...") counts: PAID_ADDON_RE's broad
+                # nouns alone fired on "I accept the Data Protection Policy".
                 matches_charge = (amount is not None and amount > 0) \
                     or any(name and name in label.lower() for name in chargeable_names) \
-                    or bool(PAID_ADDON_RE.search(label))
+                    or bool(UNPRICED_ADDON_RE.search(label))
                 if matches_charge:
                     identity = (cb.id, cb.label_text)
                     if identity in seen:

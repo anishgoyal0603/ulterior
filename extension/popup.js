@@ -381,12 +381,23 @@
     // record this visit again straight after you cleared it.
     if (current) {
       current.history = null;
-      if (current.price && Array.isArray(current.price.series)) {
-        current.price.series = current.price.series.filter((x) => x && x.src && x.src !== "you");
+      const pr = current.price;
+      if (pr && Array.isArray(pr.series)) {
+        pr.series = pr.series.filter((x) => x && x.src && x.src !== "you");
+        // The verdict and the discount check were worked out from the
+        // readings just deleted ("Lowest price in 60 days" over an empty
+        // chart). Work them out again from what is left -- community prices
+        // and today's price, as the page itself does with no history.
+        const basis = pr.series.length ? pr.series : [{ p: pr.current, t: Date.now(), src: "you" }];
+        pr.verdict = C.dealVerdict(pr.current, basis);
+        pr.discount = C.discountCheck(pr.mrp, pr.current, basis);
       }
       saveCurrent();
-      if (current.price) renderPrice(current);
+      render(current);                  // price, comparison and the rest
     }
+    // The corner panel on the page shows the same readings: redraw it there
+    // too, without recording this visit again.
+    if (tabId !== null) ext.tabs.sendMessage(tabId, { type: "HISTORY_CLEARED" }).catch(() => {});
   });
 
   renderCoverage();

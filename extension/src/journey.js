@@ -14,6 +14,9 @@
  */
 (function (root) {
   "use strict";
+  // Loaded once per page: a second injection must not add a second click
+  // listener (content.js has the same guard).
+  if (root.UlteriorJourney) return;
   const C = root.UlteriorCore, D = root.UlteriorDetect, P = root.UlteriorPlatform;
   const SITE = C.siteOf(location.hostname);
   const KEY = "journey:" + SITE;
@@ -52,6 +55,9 @@
 
   function onClick(e) {
     if (!e.isTrusted) return;
+    // A hand-started scan that has stopped (the shopper left that page) reads
+    // nothing more, clicks included.
+    if (root.__ulteriorStopped) return;
     const btn = e.target && e.target.closest && e.target.closest(D.CLICKABLE);
     if (!btn) return;
     const t = D.clickableText(btn);

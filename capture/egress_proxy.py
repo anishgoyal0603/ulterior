@@ -136,7 +136,13 @@ class EgressProxy:
             if len(head) > _MAX_HEAD:
                 return await self._reply(writer, 431, "Request header too large")
             lines = head.decode("latin-1").split("\r\n")
+            # A bare CR or LF inside a line is not HTTP: a request line or
+            # header smuggling a second line past this parser is refused.
+            if any("\r" in ln or "\n" in ln for ln in lines):
+                return await self._reply(writer, 400, "Bad request line")
             method, target, version = (lines[0].split(" ", 2) + ["", ""])[:3]
+            if not version.startswith("HTTP/") or " " in version:
+                return await self._reply(writer, 400, "Bad request line")
             if method.upper() == "CONNECT":
                 host, _, port_s = target.rpartition(":")
                 port = int(port_s or 443)

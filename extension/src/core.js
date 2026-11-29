@@ -114,6 +114,12 @@
   // Add-ons that cost money when left ticked.
   const PAID_ADDON_RE = /\b(insur(e|ance)|protect(ion|ed)?|warranty|secure\s+(my|your)\s+(trip|order|booking)|donat(e|ion)|contribut(e|ion)|charity|tip\b|round\s+up|priority|express|gift\s*wrap|membership|cover(age)?\b|assurance|guarantee|extended|meal|add[\s-]?on|travel\s+insurance|fast\s*forward|premium)\b|बीमा|दान|सहयोग\s*राशि|सुरक्षा\s*कवच/i;
 
+  // With no price on the label, only these are unambiguously a paid extra,
+  // and these are acknowledgements / card tokenisation / documents sent to
+  // you (kept in step with detectors/vocab.py).
+  const UNPRICED_ADDON_RE = /\b(add|add[\s-]?on|include|donat(?:e|ion)|contribut(?:e|ion)|charity|tip|round\s+up|insur(?:e|ance)|gift\s*wrap|extended\s+warranty|protection\s+plan|membership|travel\s+insurance)\b|बीमा|दान|सहयोग\s*राशि/i;
+  const NON_CHARGE_ACK_RE = /\b(privacy|data\s+protection|polic(?:y|ies)|tokeni[sz]\w*|rbi|save\s+(?:my\s+|this\s+)?card|e-?mail\s+me|send\s+me|receipt|certificate|invoice|preferences?)\b/gi;
+
   // Things that are ticked FOR you but in your favour, or are not purchases at
   // all. A pre-ticked "Use ₹50 wallet balance" is not basket sneaking.
   const BENEFIT_RE = /\b(wallet|balance|cash\s*back|coupon|discount|offer\s+applied|points|super\s*coins|credits?|rewards?|save|savings|use\s+my|apply|terms|agree|remember\s+me|keep\s+me|signed\s+in|notify|whats\s*app|updates|newsletter|gst\s+invoice|billing\s+address|same\s+as)\b|वॉलेट|कैशबैक|कूपन|छूट|शर्तें|सहमत/i;
@@ -777,7 +783,7 @@
 
   const api = {
     VERSION, SUPPORTED_SITES, parseAmounts, formatINR, FEE_LABEL_RE, TOTAL_LABELS, PAY_BUTTON_RE, BUY_VERB_RE,
-    PAID_ADDON_RE, BENEFIT_RE, DECLINE_RE, URGENCY_PATTERNS, GUILT_PATTERNS,
+    PAID_ADDON_RE, UNPRICED_ADDON_RE, NON_CHARGE_ACK_RE, BENEFIT_RE, DECLINE_RE, URGENCY_PATTERNS, GUILT_PATTERNS,
     RECURRING_BILLING_PATTERNS, DOUBLE_NEGATIVE_PATTERNS, OPT_OUT_LABEL_PATTERNS, isOptOutLabel,
     QTY_RE, ITEM_COUNT_RE, disclosesCharges, isShaming, redact, normalizeQuotes, clip, siteOf, productKey, productIdParam,
     parseColor, contrastRatio, over, parseCountdown, fmtClock, judgeJourney,

@@ -332,7 +332,13 @@ def _promote(work_dir: str, final_dir: str) -> None:
     try:
         os.replace(work_dir, final_dir)
     except OSError:
-        shutil.copytree(work_dir, final_dir, dirs_exist_ok=True)
+        # Across filesystems: copy. A copy that fails half-way (disk full)
+        # must not leave half an evidence folder behind for a failed job.
+        try:
+            shutil.copytree(work_dir, final_dir, dirs_exist_ok=True)
+        except Exception:
+            shutil.rmtree(final_dir, ignore_errors=True)
+            raise
         shutil.rmtree(work_dir, ignore_errors=True)
 
 

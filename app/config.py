@@ -322,7 +322,7 @@ def startup_report() -> str:
     db_kind = DATABASE_URL.split("://", 1)[0] if "://" in DATABASE_URL else "unknown"
     return (
         f"env={APP_ENV} debug={DEBUG} db={db_kind} "
-        f"llm_layer3={'enabled' if ANTHROPIC_API_KEY else 'offline-stub'} "
+        f"llm_layer3={'enabled' if ANTHROPIC_API_KEY else 'offline-rules'} "
         f"cors_origins={len(CORS_ALLOW_ORIGINS)} "
         f"api_keys={len(API_KEYS)} admin_keys={len(ADMIN_API_KEYS)} "
         f"retention_days={RETENTION_DAYS}"

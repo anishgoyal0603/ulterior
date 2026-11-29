@@ -92,6 +92,7 @@
     }
 
     const log = ((await ext.storage.local.get("alerts_log")).alerts_log) || [];
+    if (gen !== renderGeneration) return;
     $("alerts-box").hidden = !log.length;
     const ul = $("alerts");
     ul.replaceChildren();
@@ -101,11 +102,21 @@
     }
 
     const s = ((await ext.storage.local.get("settings")).settings) || {};
+    if (gen !== renderGeneration) return;
     $("check-now").hidden = !s.community;
     if (s.community) loadDrops();
   }
 
-  async function loadDrops() {
+  // One request at a time, and not again within a minute: every storage
+  // event re-renders, and each render used to ask the server for drops.
+  let dropsInFlight = null, dropsAt = 0;
+  function loadDrops() {
+    if (dropsInFlight || Date.now() - dropsAt < 60000) return dropsInFlight;
+    dropsInFlight = fetchDrops().finally(() => { dropsInFlight = null; dropsAt = Date.now(); });
+    return dropsInFlight;
+  }
+
+  async function fetchDrops() {
     const r = await ext.runtime.sendMessage({ type: "COMMUNITY_DROPS" });
     const list = (r && r.ok && r.drops) || [];
     $("drops-box").hidden = !list.length;

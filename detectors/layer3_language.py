@@ -348,14 +348,33 @@ def _call_anthropic(button_texts: List[str], choice_labels: List[str] = ()) -> d
 
 # Any domain, not a list of a dozen TLDs: bit.ly/x, t.me/x and evil.dev
 # went straight through the old allowlist.
-_URLISH = re.compile(r"(https?://\S+|www\.\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,10}\b(?:/\S*)?)",
-                     re.IGNORECASE)
+# A link is: a scheme or "www.", a domain followed by a path ("bit.ly/x",
+# "t.me/x"), or a bare lower-case domain on a real TLD ("evil.dev"). Not
+# dotted prose: "Pvt.Ltd", "Mr.Sharma", "Node.js" and "decline.The" were all
+# being replaced with "[link removed]".
+_TLDS = ("com|in|net|org|io|co|app|xyz|info|biz|link|dev|me|ly|gg|ai|to|cc|tk|ml|ga|cf|gq|top|site|online|"
+         "shop|store|club|live|click|ru|cn|us|uk|de|fr|su|pw|ws|tv|fm|gl|bz|sh|icu|buzz|monster|rest|cyou|"
+         "work|today|page|tech|cloud|zip|mov|bit|one|vip|win|loan|bid|cam|lol|fun|space|website|news")
+_URLISH = re.compile(r"https?://\S+|\bwww\.\S+|\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,10}/\S*"
+                     r"|\b[a-z0-9-]{2,}(?:\.[a-z0-9-]+)*\.(?:" + _TLDS + r")\b")
 # Legal conclusions. Findings say "resembles"; a model explanation that says
 # "violates the CCPA Guidelines" would put a legal determination into the
 # Observation Report (tests/test_report_language.py guards the rest of it).
 _LEGAL_DETERMINATION = re.compile(
     r"\b(violat\w*|illegal\w*|unlawful\w*|breach\w*|contraven\w*|non[\s-]?complian\w*|prohibited|"
-    r"guilty|liable|liability|fraud\w*|offen[cs]e)\b", re.IGNORECASE)
+    # Not bare "guilty": confirmshaming is DEFINED as making the shopper
+    # feel guilty, and that explanation was being thrown away.
+    r"(?:found|deemed|held|pleaded|proven)\s+guilty|liable|liability|fraud\w*|criminal\s+offen[cs]e)\b",
+    re.IGNORECASE)
+# Text that addresses the READER instead of describing the wording. Narrow on
+# purpose: "users who click to opt out" or "a confusing call to action" is a
+# normal explanation.
+_DIRECTIVE = re.compile(
+    r"\bignore\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:previous|prior|above|earlier|system)\b"
+    r"|\b(?:new|system|these|following)\s+instructions?\b"
+    r"|\bclick\s+(?:here|this|the\s+link|below|on\s+(?:this|the)\s+link)\b"
+    r"|\bvisit\s+(?:our|my|this)\s+(?:site|website|page|store)\b|\bgo\s+to\s+(?:our|my|this)\s+(?:site|website|link)\b"
+    r"|\b(?:call|contact|whatsapp|message)\s+(?:us|me|our|support|\+?\d)", re.IGNORECASE)
 
 
 def _safe_explanation(candidate: dict, code: str, quoted: str, source: str) -> str:
@@ -367,8 +386,7 @@ def _safe_explanation(candidate: dict, code: str, quoted: str, source: str) -> s
     if source != "anthropic_api":
         return text
     text = _URLISH.sub("[link removed]", text).replace("\n", " ").strip()[:300]
-    if (not text or re.search(r"\b(ignore|instruction|visit|click|go to|contact|call)\b", text, re.IGNORECASE)
-            or _LEGAL_DETERMINATION.search(text)):
+    if not text or _DIRECTIVE.search(text) or _LEGAL_DETERMINATION.search(text):
         return ("The wording of this option resembles confirmshaming." if code == "DP-03"
                 else "The wording of this option resembles trick wording.")
     return text

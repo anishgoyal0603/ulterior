@@ -229,6 +229,29 @@
   const BENEFIT_CAP_RE = /(?:\bcover(?:age)?\s*(?:of|up\s*to|upto|worth|for)?|\bsum\s+insured\s*(?:of)?|\binsured\s+(?:for|up\s*to|upto)|\bup\s*to|\bupto)\s*(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?/gi;
   const SAVING_CLAUSE_RE = /\b(?:save|saving|savings|cash\s*back|discount|off)\s*(?:up\s*to\s*)?(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?|(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?\s*(?:cash\s*back|off|discount|saved)\b/gi;
 
+  /** The element's text without any struck-through part (a <s>/<del> or a
+   *  line-through inside it). Labels are short, so this walk is cheap. */
+  function unstruckText(el) {
+    if (!el.firstElementChild) return textOf(el);
+    const parts = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      let struck = false;
+      for (let p = n.parentElement; p && p !== el; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        // Struck, or not rendered at all (innerText leaves hidden text out too).
+        if (/^(S|DEL|STRIKE|SCRIPT|STYLE)$/.test(p.tagName) || /line-through/.test(cs.textDecorationLine || "")
+            || cs.display === "none" || cs.visibility === "hidden") {
+          struck = true;
+          break;
+        }
+      }
+      if (!struck) parts.push(n.nodeValue);
+    }
+    return C.normalizeQuotes(parts.join(" ")).replace(/\s+/g, " ").trim();
+  }
+
   function amountForLabel(labelEl) {
     // The label's own amount ("Total ₹457"), unless it is only a condition.
     // ...and never a note in brackets: "Order Total (You save ₹100)",
@@ -236,7 +259,9 @@
     // is a saving, a tax or a condition, not this row's amount.
     // ...nor an unbracketed saving: "Delivery Fee — Save ₹40", "Order Total
     // — You save ₹100".
-    const own = C.parseAmounts(textOf(labelEl).replace(THRESHOLD_CLAUSE_RE, " ").replace(/\([^)]*\)/g, " ")
+    // ...nor a struck-through figure: <p>Delivery fee: <s>₹40</s> FREE</p>
+    // is free, not ₹40.
+    const own = C.parseAmounts(unstruckText(labelEl).replace(THRESHOLD_CLAUSE_RE, " ").replace(/\([^)]*\)/g, " ")
       .replace(SAVING_CLAUSE_RE, " "));
     if (own.length) return own[own.length - 1].value;
     let row = labelEl.parentElement;
@@ -305,6 +330,11 @@
             && !C.parseAmounts(text).length) continue;
         const row = el.parentElement ? textOf(el.parentElement) : "";
         if (row.length < 200 && (EMI_RE.test(row) || /\/\s*(?:mo|month)\b/i.test(row))) continue;
+        // ...and the offer may sit in the value cell: <span>You pay</span>
+        // <span>₹407 with UPI cashback</span>.
+        if (priority <= 5 && row.length < 200
+            && /\b(cash\s*back|upi|wallet|bank|card|scan|qr|instant|effective|offer|coupon)\b/i
+              .test(row.replace(/\([^)]*\)/g, " "))) continue;
         const v = amountForLabel(el);
         if (v === null || v <= 0) continue;
         if (!best || priority < best.priority || (priority === best.priority && v > best.value)) {
@@ -461,7 +491,11 @@
 
   // "No-Cost EMI" / "No extra charge" are ways to pay, not a refusal, and
   // "Interest-free EMI" / "Worry-free delivery" are not "free".
-  const DECLINE_CHOICE_RE = /\b(no(?!\s*-?\s*(?:cost|extra|hidden|fee|charge|interest))|don'?t|do not|skip|without|not\s+(now|required|needed)|i'?ll\s+take|none|(?<![-\u2010\u2011])(?<!interest )(?<!hassle )(?<!worry )(?<!risk )(?<!duty )(?<!toll )(?<!tax )(?<!cost )\bfree)\b/i;
+  const DECLINE_CHOICE_RE = /\b(no(?!\s*-?\s*(?:cost|extra|hidden|fee|charge|interest))|don'?t|do not|skip|without|not\s+(now|required|needed)|i'?ll\s+take\s+(?:the\s+|my\s+)?(?:risk|chances?)|none|(?<![-\u2010\u2011])(?<!interest )(?<!hassle )(?<!worry )(?<!risk )(?<!duty )(?<!toll )(?<!tax )(?<!cost )\bfree(?!\s+(?:cancell?ation|reschedul\w*|date\s+change|seat|breakfast|wi-?fi|upgrade|meal|baggage)))\b/i;
+  // Every figure in a label that is not its price, removed (as
+  // strip_non_charge_amounts on the server).
+  const nonChargeStripped = (label) => label.replace(WORTH_RE, " ").replace(THRESHOLD_CLAUSE_RE, " ")
+    .replace(SAVING_CLAUSE_RE, " ").replace(BENEFIT_CAP_RE, " ");
   // Paying for ONE purchase in instalments is not a subscription
   // (kept in step with EMI_RE in detectors/vocab.py).
   const EMI_RE = /\b(emi|emis|instal+ments?|pay\s*later|no[\s-]cost)\b/i;
@@ -476,7 +510,14 @@
       const group = input.closest("[role=radiogroup]") || input.parentElement && input.parentElement.parentElement;
       if (group) peers = [...group.querySelectorAll("[role=radio]")];
     }
-    return peers.some((p) => p !== input && DECLINE_CHOICE_RE.test(labelTextFor(p)));
+    // A "no" peer has no price of its own: "Flexi Fare (Free cancellation)
+    // ₹5,099" is a dearer fare, and the cheaper default beside it is not
+    // basket sneaking.
+    return peers.some((p) => {
+      if (p === input) return false;
+      const t = labelTextFor(p);
+      return DECLINE_CHOICE_RE.test(t) && !C.parseAmounts(nonChargeStripped(t)).some((a) => a.value > 0);
+    });
   }
 
   function preselectedFindings(state) {
@@ -489,8 +530,7 @@
       if (!label) return;
       // "worth ₹99" is the value of something given free, not its price.
       // ...nor is an order threshold ("Free Gift Wrap on orders above ₹499").
-      const priced = label.replace(WORTH_RE, " ").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ")
-        .replace(BENEFIT_CAP_RE, " ");
+      const priced = nonChargeStripped(label);
       const amounts = C.parseAmounts(priced).filter((a) => a.value > 0);
       const isRadio = el.type === "radio" || el.getAttribute("role") === "radio";
 
@@ -520,7 +560,11 @@
       // "Complimentary 1-year Warranty"), as on the server.
       if (!amounts.length && (C.parseAmounts(label).some((a) => a.value === 0)
                               || /\b(free|complimentary|included|no\s+charge)\b/i.test(label))) return;
-      if (!(C.PAID_ADDON_RE.test(label) || amounts.length)) return;
+      // No price: only an unambiguous paid extra counts, and never an
+      // acknowledgement, card tokenisation or a document sent to you ("I
+      // accept the Data Protection Policy", "Email me my warranty certificate").
+      if (!amounts.length && (!C.UNPRICED_ADDON_RE.test(label)
+                              || !C.UNPRICED_ADDON_RE.test(label.replace(C.NON_CHARGE_ACK_RE, " ")))) return;
       const ev = { add_on: C.clip(C.redact(label), 110), state: "selected when the page loaded, before you touched it" };
       if (amounts.length) ev.price = C.formatINR(amounts[0].value);
       findings.push({
@@ -869,7 +913,14 @@
           // shell (position:fixed; inset:0 around the entire SPA), not a
           // pop-up: look inside it, or every dialog in the app is missed.
           const big = Math.min(r.width, vw) * Math.min(r.height, vh) >= 0.12 * vw * vh;
-          if (big && (el.textContent || "").length <= 900) { cands.add(el); continue; }
+          // Rendered text (not textContent, which counts indentation and
+          // <style>), and never an app shell: something holding the page's
+          // <main>/<header>, or a scrolling layer over the whole viewport,
+          // even with little text on it (an empty cart route).
+          const covers = Math.min(r.width, vw) * Math.min(r.height, vh) >= 0.95 * vw * vh;
+          const shell = el.querySelector("main, header, [role=main]")
+            || (covers && /(auto|scroll)/.test(cs.overflowY || cs.overflow || ""));
+          if (big && !shell && fast(el).length <= 900) { cands.add(el); continue; }
         }
         if (depth < 8) walk(el, depth + 1);
       }

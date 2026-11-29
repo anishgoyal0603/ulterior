@@ -316,7 +316,15 @@ def test_price_history_remembers_what_you_saw_and_can_be_cleared(ctx, fresh, sit
     # the popup opened again does not show them (eleventh review).
     stored_tab = ctx.sw.evaluate("(k) => chrome.storage.session.get(k).then(r => r[k])", "tab:%d" % r["tabId"])
     assert stored_tab.get("history") is None, stored_tab.get("history")
-    assert not [x for x in (stored_tab.get("price") or {}).get("series", []) if x.get("src") == "you"]
+    # At most today's price (what the page shows now), never the cleared ₹1,499.
+    mine = [x["p"] for x in (stored_tab.get("price") or {}).get("series", []) if x.get("src") == "you"]
+    assert 1499 not in mine and len(mine) <= 1, mine
+    # Twelfth review: the verdict was recomputed (not "lowest in N days" from
+    # the deleted readings), and the page's refresh did not record the visit
+    # again.
+    assert "1,499" not in json.dumps((stored_tab.get("price") or {}).get("verdict"))
+    page.wait_for_timeout(800)
+    assert ctx.sw.evaluate("chrome.storage.local.get(null)").get("ph_index") is None
     popup.close()
 
 
@@ -543,6 +551,20 @@ def test_unbracketed_savings_free_wording_and_an_app_shell(ctx, fresh, site):
     assert "DP-02" not in codes(r) and "DP-08" not in codes(r), r["findings"]
     debug = r.get("debug") or {}
     assert str(debug.get("Pop-ups on screen", "0")) != "0", debug
+
+
+def test_fare_tiers_acknowledgements_struck_fees_and_split_offers(ctx, fresh, site):
+    """Twelfth review: a dearer "(Free cancellation) ₹5,099" option is not a
+    "no" beside the cheaper default; unpriced policy / RBI tokenisation /
+    certificate boxes are not paid extras; "<s>₹40</s> FREE" is free; and
+    "You pay | ₹4,159 with UPI cashback" is not the total."""
+    fresh.goto(f"{site}/shop/r12-product.html")
+    results_for(ctx, "r12-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/r12-checkout.html")
+    r = results_for(ctx, "r12-checkout.html", want=lambda r: r.get("total"))
+    assert r["total"]["value"] == "₹4,599", r.get("total")
+    assert "DP-02" not in codes(r) and "DP-08" not in codes(r), r["findings"]
 
 
 def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):

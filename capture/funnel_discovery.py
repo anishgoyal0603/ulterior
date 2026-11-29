@@ -187,26 +187,43 @@ def _note_forbidden_controls(page, log: DiscoveryLog) -> int:
     return len(seen)
 
 
-_SIGN_IN_RE = re.compile(r"\b(sign\s?in|log\s?in|login)\b", re.IGNORECASE)
-
-
 def _looks_like_login_wall(page) -> bool:
-    """A visible password box, or a visible sign-in control: the walk stopped
-    because this tool never signs in, not because of bot protection."""
+    """The walk stopped because the page wants a sign-in, not because of bot
+    protection. Evidence, any one of:
+
+    * a visible password box;
+    * the page's own address is a sign-in route (/login, /signin, /auth...);
+    * a sign-in button inside the page's main content or a form -- not the
+      header or navigation -- on a page that shows no prices.
+
+    A "Sign in" link in the navbar is on nearly every shop's home page, and
+    reading it as a login wall misreported open pages.
+    """
     try:
         for el in page.query_selector_all("input[type=password]"):
             if el.is_visible():
                 return True
-        for el in page.query_selector_all("a[href], button, input[type=submit], [role=button]"):
-            if not el.is_visible():
-                continue
-            text = ((el.inner_text() or "").strip() or el.get_attribute("value")
-                    or el.get_attribute("aria-label") or "")
-            if text and len(text) <= 40 and _SIGN_IN_RE.search(text):
-                return True
+        from urllib.parse import urlsplit
+        path = urlsplit(page.url or "").path.lower()
+        if re.search(r"/(log-?in|sign-?in|auth|account/login|users?/sign_in)(/|$|\.)", path):
+            return True
+        return bool(page.evaluate(
+            """() => {
+              const re = /\\b(sign\\s?in|log\\s?in|login)\\b/i;
+              const priced = /(₹|rs\\.?\\s?\\d|\\$\\s?\\d|inr\\s?\\d)/i.test(document.body ? document.body.innerText : "");
+              if (priced) return false;
+              for (const el of document.querySelectorAll("button, input[type=submit], a[href], [role=button]")) {
+                const t = (el.innerText || el.value || el.getAttribute("aria-label") || "").trim();
+                if (!t || t.length > 40 || !re.test(t)) continue;
+                const r = el.getBoundingClientRect();
+                if (!r.width || !r.height) continue;
+                if (el.closest("header, nav, [role=banner], [role=navigation]")) continue;
+                if (el.closest("main, form, [role=main], [role=dialog]")) return true;
+              }
+              return false;
+            }"""))
     except Exception:
         return False
-    return False
 
 
 def _find_control(page, intents: List[str], log: DiscoveryLog, refused: Optional[list] = None):

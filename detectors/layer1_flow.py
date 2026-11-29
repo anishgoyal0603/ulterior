@@ -22,7 +22,7 @@ import re
 from typing import List, Optional
 
 from .taxonomy import BY_CODE, PROVABLE, CORROBORATED, INDICATIVE, clamp_confidence
-from .vocab import RECURRING_BILLING_TERMS, BENEFIT_RE, PREFERENCE_RE, matches_any as _matches_any, is_recurring_label  # noqa: F401
+from .vocab import RECURRING_BILLING_TERMS, BENEFIT_RE, PREFERENCE_RE, matches_any as _matches_any, is_recurring_label, positive_amounts, strip_non_charge_amounts  # noqa: F401
 from .layer1_rules import Violation
 from capture.funnel_walker import FunnelTrace
 from capture.state_extractor import PageState, parse_money
@@ -718,9 +718,21 @@ def detect_saas_billing(trace: FunnelTrace) -> List[Violation]:
             matched = _matches_any(control.label_text, RECURRING_BILLING_TERMS)
             if not matched or not is_recurring_label(control.label_text):
                 continue          # no billing words, or an EMI/instalment option
-            amount = parse_money(control.label_text) or 0
-            if parse_money(control.label_text) == 0:
-                continue          # a ₹0 / free tier costs nothing, recurring or not
+            # The same sanitiser as DP-02: "Complimentary 1-year subscription
+            # (worth ₹499)", "Free monthly membership on orders above ₹999"
+            # and "monthly newsletter & save ₹100" state figures that are not
+            # what the option costs, and read raw they were PROVABLE DP-12.
+            label = control.label_text or ""
+            priced = strip_non_charge_amounts(label)
+            positive = positive_amounts(priced)
+            if positive:
+                amount = positive[0]
+            elif priced != label:
+                continue          # its only figures are a value, threshold, saving or cap
+            else:
+                amount = parse_money(label) or 0
+                if parse_money(label) == 0:
+                    continue      # a ₹0 / free tier costs nothing, recurring or not
             if amount <= 0:
                 # No price on the label: it is a paid plan only if it says so
                 # ("Auto-renew my Pro membership"). "Subscribe to our monthly

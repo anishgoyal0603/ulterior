@@ -345,5 +345,13 @@ test("an id starting with 91 is not a phone number", () => {
   assert.ok(!C.redact("Call +91 98765 43210").includes("98765"));
 });
 
+// --- twelfth code review (November 2026) -----------------------------------
+test("unpriced acknowledgements are not paid extras; real ones are", () => {
+  const charge = (l) => C.UNPRICED_ADDON_RE.test(l) && C.UNPRICED_ADDON_RE.test(l.replace(C.NON_CHARGE_ACK_RE, " "));
+  for (const l of ["I accept the Data Protection Policy", "Protect and tokenise my card as per RBI guidelines",
+                   "Email me my warranty certificate"]) assert.strictEqual(charge(l), false, l);
+  for (const l of ["Add travel insurance", "Donate ₹10 to charity", "Gift wrap this order"]) assert.strictEqual(charge(l), true, l);
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

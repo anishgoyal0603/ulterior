@@ -95,8 +95,76 @@ DECLINE_CHOICE_RE = re.compile(
     # "free", but not "Interest-free EMI" / "Worry-free delivery" /
     # "Hassle-free returns": "-" is a word boundary, so \bfree\b matched
     # them and a paid default beside them was reported as basket sneaking.
-    r"i'?ll\s+take|none|(?<![-\u2010\u2011])(?<!interest )(?<!hassle )(?<!worry )(?<!risk )(?<!duty )"
-    r"(?<!toll )(?<!tax )(?<!cost )\bfree)\b", re.IGNORECASE)
+    # "I'll take the risk" refuses; "I'll take Express Shipping (₹99)" chooses.
+    # "Free cancellation" / "free date change" describe a dearer fare tier,
+    # not a refusal of anything.
+    r"i'?ll\s+take\s+(?:the\s+|my\s+)?(?:risk|chances?)|none|"
+    r"(?<![-\u2010\u2011])(?<!interest )(?<!hassle )(?<!worry )(?<!risk )(?<!duty )"
+    r"(?<!toll )(?<!tax )(?<!cost )\bfree(?!\s+(?:cancell?ation|reschedul\w*|date\s+change|seat|breakfast|"
+    r"wi-?fi|upgrade|meal|baggage)))\b", re.IGNORECASE)
+
+
+# --- Figures in a label that are not what the label costs ------------------
+# Shared by DP-02 (layer1_rules) and DP-12 (layer1_flow), which must agree on
+# what a control charges; kept in step with WORTH_RE / THRESHOLD_CLAUSE_RE /
+# SAVING_CLAUSE_RE / BENEFIT_CAP_RE in extension/src/detect.js.
+_MONEY = r"(?:[₹$€£]|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?"
+WORTH_RE = re.compile(r"\b(?:worth|valued\s+at|mrp)\s*" + _MONEY, re.IGNORECASE)
+BENEFIT_CAP = (r"(?:\bcover(?:age)?\s*(?:of|up\s*to|upto|worth|for)?|\bsum\s+insured\s*(?:of)?|"
+               r"\binsured\s+(?:for|up\s*to|upto)|\bup\s*to|\bupto)\s*" + _MONEY)
+NON_CHARGE_AMOUNT_RE = re.compile(
+    # an order threshold: "on orders above ₹499", "minimum order ₹999"
+    r"\b(?:on\s+)?orders?\s+(?:above|over|of|worth)\s*" + _MONEY +
+    r"|\b(?:above|over|min(?:imum)?(?:\s+order)?)\s*" + _MONEY +
+    # a saving: "Save ₹100", "₹50 cashback", "Flat ₹40 off"
+    r"|\b(?:save|saving|savings|cash\s*back|discount|off)\s*(?:up\s*to\s*)?" + _MONEY +
+    r"|" + _MONEY + r"\s*(?:cash\s*back|off|discount|saved)\b"
+    # a benefit cap: "cover up to ₹5,00,000"
+    r"|" + BENEFIT_CAP, re.IGNORECASE)
+
+
+def strip_non_charge_amounts(label: str) -> str:
+    """The label with every figure that is not its price removed: a value
+    ("worth ₹99"), an order threshold, a saving or a cover limit."""
+    return NON_CHARGE_AMOUNT_RE.sub(" ", WORTH_RE.sub(" ", label or ""))
+
+
+def positive_amounts(text: str) -> list:
+    """Positive money amounts, prefix ("₹49", "Rs. 49") or suffix ("49/-",
+    "10 USD") form."""
+    out = []
+    for a, b in re.findall(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*([\d,]+(?:\.\d+)?)"
+                           r"|([\d,]+(?:\.\d+)?)\s*(?:/-|\b(?:usd|inr|eur|gbp)\b)", text or "", re.IGNORECASE):
+        try:
+            v = float((a or b).replace(",", "") or 0)
+        except ValueError:
+            continue
+        if v > 0:
+            out.append(v)
+    return out
+
+
+def charges_something(label: str) -> bool:
+    """Does this option carry a price of its own (once non-charge figures
+    are removed)? A "decline" peer must not: "Flexi Fare (Free cancellation)
+    ₹5,099" is a dearer choice, not a way to say no."""
+    return bool(positive_amounts(strip_non_charge_amounts(label)))
+
+
+# Pre-ticked controls with no price that are acknowledgements, card
+# tokenisation or document delivery -- not purchases, whatever nouns they
+# contain ("I accept the Data Protection Policy", "Protect and tokenise my
+# card as per RBI guidelines", "Email me my warranty certificate").
+NON_CHARGE_ACK_RE = re.compile(
+    r"\b(privacy|data\s+protection|polic(?:y|ies)|tokeni[sz]\w*|rbi|save\s+(?:my\s+|this\s+)?card|"
+    r"e-?mail\s+me|send\s+me|receipt|certificate|invoice|preferences?)\b", re.IGNORECASE)
+
+# With no price on the label, only these are unambiguously a paid extra.
+# "Protect", "warranty", "cover", "premium", "priority" alone are too broad.
+UNPRICED_ADDON_RE = re.compile(
+    r"\b(add|add[\s-]?on|include|donat(?:e|ion)|contribut(?:e|ion)|charity|tip|round\s+up|insur(?:e|ance)|"
+    r"gift\s*wrap|extended\s+warranty|protection\s+plan|membership|travel\s+insurance)\b"
+    r"|बीमा|दान|सहयोग\s*राशि", re.IGNORECASE)
 
 
 def is_recurring_label(text: str) -> bool:

@@ -186,8 +186,14 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+// Bumped by connect(): a reply that arrives for the previous key's
+// workspace is dropped instead of overwriting the new one's KPIs and tables.
+let workspaceGeneration = 0;
+
 async function loadAdapters() {
+  const gen = workspaceGeneration;
   const adapters = await authFetch("/adapters");
+  if (gen !== workspaceGeneration) return;
   const sel = document.getElementById("adapter-select");
   sel.innerHTML = Object.entries(adapters)
     .map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(v)}</option>`).join("");
@@ -594,8 +600,9 @@ async function saveReview() {
     document.getElementById("review-name").focus();
     return;
   }
+  const jobId = selectedJobId;
   try {
-    const job = await authFetch(`/audits/${Number(selectedJobId)}/review`, {
+    const job = await authFetch(`/audits/${Number(jobId)}/review`, {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({
         reviewer,
@@ -603,13 +610,17 @@ async function saveReview() {
         note: document.getElementById("review-note").value.trim(),
       }),
     });
-    renderReview(job);
     // Keep the list's copy in step, or re-opening this audit from the list
-    // showed "Not yet reviewed" again.
+    // showed "Not yet reviewed" again -- even if another audit is shown now.
     const i = JOBS.findIndex((j) => j.id === job.id);
     if (i >= 0) JOBS[i] = Object.assign({}, JOBS[i], job);
+    // ...but only draw it if this audit is still the one on screen: it used
+    // to overwrite the newly selected audit's review banner.
+    if (selectedJobId !== jobId) return;
+    renderReview(job);
     out.textContent = "Review recorded. It is printed on the PDF report.";
   } catch (err) {
+    if (selectedJobId !== jobId) return;
     out.textContent = "Could not record the review: " + err.message;
   }
 }
@@ -895,7 +906,9 @@ function hideTip() {
 let JOBS = [];
 
 async function loadDashboard(opts) {
+  const gen = workspaceGeneration;
   const summary = await authFetch("/dashboard/summary");
+  if (gen !== workspaceGeneration) return;
   // The LLM pass needs ANTHROPIC_API_KEY on the server. Without it the box
   // would be a switch wired to nothing, so it says so and cannot be ticked.
   if (summary.llm_available === false) {
@@ -912,6 +925,7 @@ async function loadDashboard(opts) {
   renderPatternChart(summary.by_pattern);
 
   const jobs = await authFetch("/audits?limit=20");
+  if (gen !== workspaceGeneration) return;
   JOBS = jobs;
   document.getElementById("jobs-table").innerHTML = jobs.slice(0, 20).map(j => `
     <tr class="job-row" data-id="${Number(j.id)}" tabindex="0">
@@ -987,10 +1001,13 @@ async function downloadReport() {
  *  in as text. */
 async function loadReports() {
   const card = document.getElementById("reports-card");
+  const gen = workspaceGeneration;
   let rows;
   try {
     rows = await authFetch("/extension-reports?limit=50");
+    if (gen !== workspaceGeneration) return;
   } catch (err) {
+    if (gen !== workspaceGeneration) return;
     if (err instanceof ForbiddenError) { card.hidden = true; return; }   // team-only panel
     throw err;
   }
@@ -1012,7 +1029,9 @@ async function loadReports() {
   for (const r of rows) {
     const tr = document.createElement("tr");
     const cells = [
-      new Date(r.created_at + (String(r.created_at).endsWith("Z") ? "" : "Z")).toLocaleString(),
+      // UTC without an offset gets "Z"; one that already has an offset
+      // ("Z", "+00:00", "+0530") is used as it is.
+      new Date(r.created_at + (/(Z|[+-]\d\d:?\d\d)$/.test(String(r.created_at)) ? "" : "Z")).toLocaleString(),
       r.site, r.page_type || "",
       (r.findings || []).map((f) => f.code).join(", "),
       (r.findings && r.findings[0]) ? r.findings[0].title : "",
@@ -1083,6 +1102,7 @@ document.getElementById("target-urls").addEventListener("keydown", (e) => {
 function connect() {
   // A new key is a new workspace: the old one's running poll must stop
   // rather than keep asking about a job this key may not be able to see.
+  workspaceGeneration += 1;
   endAuditRun();
   document.querySelectorAll(".conn-error").forEach(el => el.remove());
   const status = document.getElementById("run-status");

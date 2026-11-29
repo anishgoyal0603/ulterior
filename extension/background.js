@@ -147,8 +147,19 @@ ext.runtime.onMessage.addListener((msg, sender, reply) => {
     // Mark the injection as a hand-started scan first, so content.js binds
     // itself to this one page (see MANUAL there). On an auto-run page the
     // script is already loaded and the mark changes nothing.
-    ext.scripting.executeScript({ target: { tabId: msg.tabId }, func: () => { globalThis.__ulteriorManual = true; } })
-      .then(() => ext.scripting.executeScript({ target: { tabId: msg.tabId }, files: FILES }))
+    // Already loaded (auto-run, or an earlier "Scan this page"): just scan
+    // again. Injecting the files a second time re-ran journey.js and left
+    // one more click listener on the page each time.
+    ext.scripting.executeScript({ target: { tabId: msg.tabId }, func: () => {
+      if (globalThis.__ulteriorLoaded && typeof globalThis.__ulteriorScanNow === "function") {
+        globalThis.__ulteriorScanNow();
+        return true;
+      }
+      globalThis.__ulteriorManual = true;
+      return false;
+    } })
+      .then((res) => (res && res[0] && res[0].result === true) ? null
+        : ext.scripting.executeScript({ target: { tabId: msg.tabId }, files: FILES }))
       .then(() => reply({ ok: true }))
       .catch((e) => reply({ ok: false, error: String((e && e.message) || e) }));
     return true;
