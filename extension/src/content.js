@@ -20,6 +20,37 @@
   const ext = P.ext;
   const SITE = C.siteOf(location.hostname);
 
+  // "Scan this page" on a site that is not auto-run reads THAT page only.
+  // In a single-page app the script stays loaded when the route changes, and
+  // its observer used to go on scanning (and reporting) every later route
+  // the person opened. A manual scan is bound to the page it was asked for
+  // (path + query; a "#section" jump is the same page) and stops itself --
+  // observer disconnected, overlay removed -- once the page changes.
+  const MANUAL = !!root.__ulteriorManual;
+  const pageNow = () => location.pathname + location.search;
+  let manualPage = MANUAL ? pageNow() : null;
+  let observer = null;
+  let stopped = false;
+  function observe() {
+    if (observer) return;
+    // Attributes too: most pop-ups appear by flipping hidden/class/style, not
+    // by adding nodes.
+    observer = new MutationObserver(schedule);
+    observer.observe(document.documentElement, {
+      childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ["hidden", "class", "style", "open", "aria-hidden", "aria-checked"],
+    });
+  }
+  function leftTheScannedPage() {
+    if (!MANUAL || stopped || pageNow() === manualPage) return stopped;
+    stopped = true;
+    if (observer) { observer.disconnect(); observer = null; }
+    clearTimeout(scheduled);
+    scheduled = null;
+    try { O.remove(); } catch (e) { /* overlay not shown */ }
+    return true;
+  }
+
   const state = {
     firstChecked: new WeakMap(),         // what each choice looked like when we first saw it
     touched: new WeakSet(),              // choices the person changed themselves
@@ -220,10 +251,12 @@
   let running = false, again = false, lastDuration = 0, lastSignature = "";
 
   async function scan() {
+    if (leftTheScannedPage()) return;
     onRouteChange();
     if (running) { again = true; return; }
     running = true;
     const began = performance.now();
+    D.beginScan();
     try {
       const findings = [], notes = [];
       const total = D.findTotal();
@@ -251,6 +284,7 @@
       findings.push(...ads.findings);
       notes.push(...ads.notes);
       await trackDialogs();
+      D.endScan();          // the page may change during the awaits below
       if (state.nagFinding) findings.push(state.nagFinding);
       findings.push(...state.timerFindings);
 
@@ -328,6 +362,7 @@
       // A detector must never break the shop's page.
       if (root.console && console.debug) console.debug("Ulterior scan error", e);
     } finally {
+      D.endScan();
       lastDuration = performance.now() - began;
       running = false;
       if (again) { again = false; setTimeout(scan, 300); }
@@ -387,7 +422,7 @@
   // scanned more than about 5% of the time, and a background tab not at all.
   let scheduled = null;
   function schedule() {
-    if (scheduled) return;
+    if (scheduled || stopped) return;
     const gap = Math.max(1500, lastDuration * 20);
     scheduled = setTimeout(() => {
       scheduled = null;
@@ -396,10 +431,17 @@
     }, gap);
   }
 
-  root.__ulteriorScanNow = () => { lastSignature = ""; return scan(); };
+  // Pressing "Scan this page" again (the files are injected a second time):
+  // the page it is pressed on is now the scanned page.
+  root.__ulteriorScanNow = () => {
+    if (MANUAL) { manualPage = pageNow(); stopped = false; observe(); }
+    lastSignature = "";
+    return scan();
+  };
 
   ext.runtime.onMessage.addListener((msg, _sender, reply) => {
     if (msg && msg.type === "RESCAN") {
+      if (leftTheScannedPage()) { reply({ ok: false }); return false; }
       state.hidden = false;
       lastSignature = "";
       scan().then(() => reply({ ok: true }));
@@ -423,12 +465,7 @@
   (async function start() {
     await loadSettings();
     await scan();
-    // Attributes too: most pop-ups appear by flipping hidden/class/style, not
-    // by adding nodes.
-    new MutationObserver(schedule).observe(document.documentElement, {
-      childList: true, subtree: true, characterData: true,
-      attributes: true, attributeFilter: ["hidden", "class", "style", "open", "aria-hidden", "aria-checked"],
-    });
+    if (!stopped) observe();
     setTimeout(scan, 1500);              // single-page apps render after "idle"
     checkTimers();
   })();

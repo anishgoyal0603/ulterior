@@ -52,7 +52,7 @@ _PATTERNS = [
     # or hyphens (e.g. "98765 43210"), with optional +91 / 0 prefix.
     # Not preceded by a letter or digit: without that, the last ten digits of
     # a SKU or order id ("SKU9876543210") were redacted as a phone number.
-    (re.compile(r"(?:\+?91[\s-]?|(?<![A-Za-z0-9])0|(?<![A-Za-z0-9]))[6-9](?:[\s-]?\d){9}\b"),
+    (re.compile(r"(?:(?<![A-Za-z0-9])\+?91[\s-]?|(?<![A-Za-z0-9])0|(?<![A-Za-z0-9]))[6-9](?:[\s-]?\d){9}\b"),
      "[PHONE_REDACTED]"),
 
     # Indian PIN code preceded by an address-ish keyword (avoids nuking any

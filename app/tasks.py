@@ -183,10 +183,13 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
                 status="cancelled", site_name=site_name, completed_at=_utcnow(),
                 error_message=("Cancelled before it finished. No findings were recorded; "
                                "screenshots taken so far are kept until the retention period ends."))).rowcount
-            db.commit()
             if done == 1:
+                # Promoted while the row is still locked by this UPDATE, so a
+                # DELETE /audits/{id} cannot slip in between and have its
+                # folder removal undone by a late promote.
                 _promote(work_dir, final_dir)
                 work_dir = None
+            _commit_or_discard(db, final_dir if done == 1 else None)
             return
 
         safe_discovery = None
@@ -253,9 +256,20 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
                         "its results were discarded", job_id, attempt)
             return
         db.add_all(records)
-        db.commit()
+        db.flush()
+        # The evidence folder is put in place BEFORE the commit, while this
+        # transaction still holds the job row:
+        #   * a client that sees "done" can verify the evidence at once (it
+        #     used to read a folder still being moved, and got "incomplete");
+        #   * if the move fails, the transaction rolls back and the job is
+        #     marked failed below -- it used to be "done" already, with the
+        #     screenshots then deleted by the cleanup in `finally`;
+        #   * a DELETE waits for this commit, so it removes the promoted
+        #     folder instead of being followed by a promote that brings the
+        #     deleted screenshots back.
         _promote(work_dir, final_dir)
         work_dir = None
+        _commit_or_discard(db, final_dir)
     except Exception as e:
         # SECURITY: never persist or return the raw exception/traceback to a
         # client. A DB connection failure raises an error whose text contains
@@ -296,6 +310,17 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
         # deleted attempt leaves no stray screenshots behind.
         if work_dir:
             shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _commit_or_discard(db, promoted_dir) -> None:
+    """Commit; if that fails, the promoted folder belongs to nothing."""
+    import shutil
+    try:
+        db.commit()
+    except Exception:
+        if promoted_dir:
+            shutil.rmtree(promoted_dir, ignore_errors=True)
+        raise
 
 
 def _promote(work_dir: str, final_dir: str) -> None:

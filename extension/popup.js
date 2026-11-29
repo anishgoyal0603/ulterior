@@ -375,6 +375,18 @@
     await globalThis.UlteriorHistory.clearAll();
     $("clear-history").textContent = "Price history cleared";
     $("history-text").textContent = "";
+    // The tab's stored results still carried the old readings, so the chart
+    // came back when the popup was opened again. Drop your own readings from
+    // them (community prices are not yours to clear). No rescan: that would
+    // record this visit again straight after you cleared it.
+    if (current) {
+      current.history = null;
+      if (current.price && Array.isArray(current.price.series)) {
+        current.price.series = current.price.series.filter((x) => x && x.src && x.src !== "you");
+      }
+      saveCurrent();
+      if (current.price) renderPrice(current);
+    }
   });
 
   renderCoverage();

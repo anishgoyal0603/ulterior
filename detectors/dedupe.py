@@ -18,6 +18,10 @@ IDENTITY: Dict[str, Tuple[str, ...]] = {
     "DP-09": ("disclosure_text",),
     "DP-11": ("quoted_text",),
     "DP-13": ("signature", "href", "anchor_text"),
+    # The same price card or the same page-wide right-click block, captured
+    # again at every step of a single-page app.
+    "DPAF-SN-RP": ("claimed_was_price", "claimed_now_price"),
+    "DPAF-OB-PC": ("css_or_js_blocking_selection",),
 }
 
 

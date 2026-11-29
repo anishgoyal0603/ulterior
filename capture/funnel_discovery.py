@@ -60,7 +60,12 @@ NEVER_CLICK = [
     # "continue"/"proceed" and none of the phrases above.
     r"\bpurchase\b", r"\bsubmit (the |your )?order\b", r"\border now\b", r"\bbook now\b",
     r"\b(confirm|complete|finali[sz]e) (the |your |my )?(booking|reservation|payment)\b",
-    r"\bproceed to (book|booking|confirm|payment)\b", r"\bcontinue (to |&|and )?(order|book|booking|payment)\b",
+    # Not "payment": "Continue to Payment" opens the payment-options screen
+    # (where the final total and convenience fees appear) and is what the
+    # checkout and order-summary stages below look for. Pressing Pay there
+    # stays impossible -- "pay", "pay now", "make/confirm/complete payment"
+    # are all on this list.
+    r"\bproceed to (book|booking|confirm)\b", r"\bcontinue (to |&|and )?(order|book|booking)\b",
     r"\bpay\s?now\b", r"\bpaynow\b", r"\b1-?click\b", r"\bone-?click\b", r"\bcheckout with\b",
     r"\breserve\b", r"\bget tickets\b", r"\bclaim (offer|now)\b",
     r"भुगतान", r"ऑर्डर\s*(करें|दें|प्लेस)", r"बुक\s*करें", r"खरीदें",
@@ -182,6 +187,28 @@ def _note_forbidden_controls(page, log: DiscoveryLog) -> int:
     return len(seen)
 
 
+_SIGN_IN_RE = re.compile(r"\b(sign\s?in|log\s?in|login)\b", re.IGNORECASE)
+
+
+def _looks_like_login_wall(page) -> bool:
+    """A visible password box, or a visible sign-in control: the walk stopped
+    because this tool never signs in, not because of bot protection."""
+    try:
+        for el in page.query_selector_all("input[type=password]"):
+            if el.is_visible():
+                return True
+        for el in page.query_selector_all("a[href], button, input[type=submit], [role=button]"):
+            if not el.is_visible():
+                continue
+            text = ((el.inner_text() or "").strip() or el.get_attribute("value")
+                    or el.get_attribute("aria-label") or "")
+            if text and len(text) <= 40 and _SIGN_IN_RE.search(text):
+                return True
+    except Exception:
+        return False
+    return False
+
+
 def _find_control(page, intents: List[str], log: DiscoveryLog, refused: Optional[list] = None):
     """First visible link or button matching an intent AND not forbidden.
 
@@ -244,7 +271,6 @@ def walk_discovered_funnel(start_url: str, screenshot_dir: str = DEFAULT_EVIDENC
     os.makedirs(screenshot_dir, exist_ok=True)
 
     log = DiscoveryLog()
-    refused_controls = 0
     from urllib.parse import urlsplit
     # Host only: never a query string or a local file path.
     trace = FunnelTrace(site_name=site_name or urlsplit(start_url).hostname or "local page")
@@ -279,8 +305,7 @@ def walk_discovered_funnel(start_url: str, screenshot_dir: str = DEFAULT_EVIDENC
                 except Exception:
                     pass
 
-                nonlocal refused_controls
-                refused_controls += _note_forbidden_controls(page, log)
+                _note_forbidden_controls(page, log)
 
                 dismissed = _dismiss_interruptions(page, state)
                 if dismissed:
@@ -322,6 +347,7 @@ def walk_discovered_funnel(start_url: str, screenshot_dir: str = DEFAULT_EVIDENC
 
             capture("entry", reload_check=True)
             log.reached.append("entry")
+            login_wall = _looks_like_login_wall(page)
 
             refused_next = []     # forbidden controls that matched a step we needed
             for stage_name, intents in STAGES + [FINAL_STAGE]:
@@ -388,6 +414,15 @@ def walk_discovered_funnel(start_url: str, screenshot_dir: str = DEFAULT_EVIDENC
                         "would have gone further are on the never-click list -- each "
                         "one is named above with the rule it matched. Findings below "
                         "cover that one page only."
+                    )
+                elif login_wall:
+                    # saucedemo.com and similar: the only way on is to sign in,
+                    # and "Login" matches no step intent, so it never reached
+                    # refused_next and the page was blamed on bot protection.
+                    log.notes.append(
+                        "Only the starting page could be examined. It asks the visitor to sign in, "
+                        "and this tool never signs in or types a password. Findings below cover "
+                        "that one page only."
                     )
                 else:
                     log.notes.append(

@@ -147,7 +147,14 @@ class EgressProxy:
                 url = urlsplit(target)
                 if url.scheme not in ("http",) or not url.hostname:
                     return await self._reply(writer, 400, "Absolute http URL required")
-                host, port = url.hostname, (url.port if url.port is not None else 80)
+                # Same rule as app/ssrf_guard.py: no user:pass@ in a URL.
+                if url.username is not None or url.password is not None or "@" in url.netloc:
+                    return await self._reply(writer, 400, "Credentials in URL refused")
+                try:
+                    port = url.port if url.port is not None else 80
+                except ValueError:
+                    return await self._reply(writer, 400, "Bad port")
+                host = url.hostname
                 if not 1 <= port <= 65535:
                     return await self._reply(writer, 400, "Bad port")
                 path = (url.path or "/") + (f"?{url.query}" if url.query else "")

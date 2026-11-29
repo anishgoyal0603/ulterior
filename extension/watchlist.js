@@ -26,13 +26,21 @@
     return d;
   }
 
+  // Remove / Change target call render() and also fire two storage events
+  // (watch:<key> and watch_index), so up to three renders overlap. Only the
+  // newest may touch the page: an older one finishing last re-drew an item
+  // that had just been removed.
+  let renderGeneration = 0;
   async function render() {
+    const gen = ++renderGeneration;
     const items = await Watch.list();
+    if (gen !== renderGeneration) return;
     $("count").textContent = `${items.length} of ${Watch.MAX}`;
     $("empty").hidden = items.length > 0;
     const host = $("items");
     host.replaceChildren();
     const hist = await ext.storage.local.get(items.map((i) => "ph:" + i.key));
+    if (gen !== renderGeneration) return;
     for (const it of items.slice().reverse()) {
       const card = el("article", "item");
       const left = el("div");

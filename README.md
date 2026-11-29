@@ -547,7 +547,7 @@ uvicorn app.main:app --reload
 
 ### Enable real LLM-based Layer 3 (optional)
 
-Works offline out of the box (labelled `offline_stub` in output, safe for
+Works offline out of the box (labelled `offline_rules` in output, safe for
 unreliable venue wifi). For real contextual review:
 
 ```bash

@@ -51,6 +51,18 @@ def remove_evidence(evidence) -> None:
         except OSError:
             pass
     shutil.rmtree(folder, ignore_errors=True)
+    _remove_attempt_folders_of(folder)
+
+
+def _remove_attempt_folders_of(folder) -> None:
+    """job_<id>.a<n>.tmp folders a crashed or running attempt left beside
+    job_<id>/. An explicit delete is a request to remove the audit's
+    screenshots NOW, not after the 24-hour sweep."""
+    import glob
+    if not folder:
+        return
+    for path in glob.glob(glob.escape(str(folder).rstrip("/\\")) + ".a*.tmp"):
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def delete_job_evidence(job: AuditJob) -> None:
@@ -67,6 +79,7 @@ def delete_job_evidence(job: AuditJob) -> None:
         except OSError:
             pass
     shutil.rmtree(job_evidence_dir(job.id), ignore_errors=True)
+    _remove_attempt_folders_of(job_evidence_dir(job.id))
 
 
 _delete_evidence_files = delete_job_evidence   # older name, kept for callers

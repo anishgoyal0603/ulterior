@@ -63,11 +63,21 @@ def assess_coverage(trace, observed_codes: Iterable[str]) -> List[dict]:
         # The total rose, but the checkout listed only the product row: the
         # extra charges were never itemised, so none could be named and
         # "not observed" would overstate what was checked.
-        from detectors.layer1_rules import _stated_total
+        # The same gates as detect_drip_pricing, so coverage never disagrees
+        # with the detector: a currency change means nothing was compared,
+        # and two tickets at the quoted price are not a rise.
+        from detectors.layer1_rules import _order_quantity, _same_currency, _stated_total
         last_p, first_p = priced[-1], priced[0]
-        final = _stated_total(last_p) or last_p.price
+        final = _stated_total(last_p)
+        if final is None:
+            final = last_p.price
         rows = [li for li in (last_p.line_items or []) if (li.get("price") or 0) > 0]
-        if final and first_p.price and final > first_p.price * 1.02 and len(rows) <= 1:
+        base = (first_p.price or 0) * _order_quantity(first_p, last_p)
+        if not _same_currency(getattr(first_p, "price_currency", ""), getattr(last_p, "price_currency", "")):
+            drip_checked = False
+            drip_reason = ("The first price and the final total are in different currencies, so they were "
+                           "not compared.")
+        elif final and base and final > base * 1.02 and len(rows) <= 1:
             drip_checked = False
             drip_reason = ("The total was higher than the first price, but the checkout did not itemise the "
                            "extra charges, so they could not be checked against what was disclosed.")

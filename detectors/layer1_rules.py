@@ -135,14 +135,23 @@ def _final_amount_after(line: str, first_money) -> Optional[float]:
     amount = parse_money(first_money.group(0))
     end = first_money.end()
     for m in _MONEY_RE.finditer(line, end):
-        if re.search(r"[A-Za-z\u0900-\u097F]", line[end:m.start()]):
+        # A word, or arithmetic ("₹457 - ₹50", "₹457 + ₹49", "| ₹50"), ends
+        # the run: only a bare run of amounts is a struck price beside the
+        # real one.
+        if re.search(r"[A-Za-z\u0900-\u097F\-\u2212\u2013\u2014+|=]", line[end:m.start()]):
             break
-        amount = parse_money(m.group(0)) or amount
+        value = parse_money(m.group(0))
+        if value is not None:          # ₹0 is an amount: "Total ₹899 ₹0"
+            amount = value
         end = m.end()
     return amount
 
 
-_CURRENCY_ALIASES = {"rs": "₹", "rs.": "₹", "inr": "₹", "usd": "$", "eur": "€", "gbp": "£"}
+_BENEFIT_CAP = (r"(?:\bcover(?:age)?\s*(?:of|up\s*to|upto|worth|for)?|\bsum\s+insured\s*(?:of)?|"
+                r"\binsured\s+(?:for|up\s*to|upto)|\bup\s*to|\bupto)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?")
+
+_CURRENCY_ALIASES = {"rs": "₹", "rs.": "₹", "inr": "₹", "₨": "₹", "रु": "₹", "रु.": "₹", "rupees": "₹",
+                     "usd": "$", "us$": "$", "us $": "$", "eur": "€", "gbp": "£"}
 
 
 def _norm_currency(cur) -> str:
@@ -158,17 +167,52 @@ def _same_currency(a, b) -> bool:
 
 _QTY_RES = (
     re.compile(r"\b(?:qty|quantity)\s*[:=]?\s*(\d{1,2})\b", re.IGNORECASE),
-    re.compile(r"\b(\d{1,2})\s*(?:x\s+)?(?:adults?|passengers?|travell?ers?|tickets?|guests?|seats?|persons?|people)\b"
-               r"(?!\s*(?:left|remaining|available|sold|booked|viewing|watching|bought))",
+    re.compile(r"\b(\d{1,2})\s*(?:x\s+)?(?:adults?|passengers?|travell?ers?|tickets?|guests?|seats?|persons?|people|pax)\b",
                re.IGNORECASE),
-    re.compile(r"(?:^|\s)[x×]\s*(\d{1,2})\b"),
+    # An item-row multiplier ("Tickets x 2", "× 3") -- not a dimension: the
+    # "x" must start a word and must not follow a number ("20 x 15 cm").
+    re.compile(r"(?:^|(?<=\s))(?<!\d\s)(?<!\d)[x×]\s*(\d{1,2})\b"),
 )
+# Words that make the number a limit, an offer or a capacity, not this
+# order's count (as in the extension's quantities(): NOT_BEFORE/NOT_AFTER).
+_QTY_NOT_BEFORE = re.compile(r"\b(only|just|up\s*to|upto|max(imum)?|min(imum)?|buy|over|under|above|below|"
+                             r"at\s*least|any|get|serves|for\s+up\s+to|sleeps|fits|seats)\s*$", re.IGNORECASE)
+_QTY_NOT_AFTER = re.compile(r"^\s*(\+|or\s+more|left|remaining|available|in\s+stock|max|maximum|"
+                            r"(are\s+|have\s+|is\s+)?(viewing|watching|looking|booking|booked|bought|sold|seeing)|"
+                            r"(cm|mm|inch(es)?|in|ft|m|px)\b|[\"'])", re.IGNORECASE)
 _PER_UNIT_RE = re.compile(r"\b(?:per\s+(?:person|adult|passenger|ticket|traveller|traveler|seat|guest|item|unit)|each|/\s*(?:person|adult|pax))\b",
                           re.IGNORECASE)
 
 
-def _quantity(text: str) -> int:
-    found = [int(m.group(1)) for rx in _QTY_RES for m in rx.finditer(text or "")]
+def _summary_scope(text: str) -> str:
+    """The order-summary block: the lines around the LAST total on the page.
+
+    The whole checkout page holds "14 people are viewing this", "Group
+    bookings up to 9 passengers" and product dimensions; reading a quantity
+    from any of them multiplied the quoted price and silenced DP-08. A page
+    with no total line is read whole (the guards still apply)."""
+    lines = (text or "").splitlines()
+    idx = None
+    for i, ln in enumerate(lines):
+        if (_FINAL_TOTAL.search(ln) or _SUBTOTAL.search(ln)) and not _NOT_A_TOTAL.search(ln):
+            idx = i
+    if idx is None:
+        return (text or "")[:20000]
+    return "\n".join(lines[max(0, idx - 15):idx + 3])
+
+
+def _quantity(text: str, line_items=None) -> int:
+    scope = _summary_scope(text)
+    if line_items:
+        scope += "\n" + "\n".join(str(li.get("name") or "") for li in line_items)
+    found = []
+    for rx in _QTY_RES:
+        for m in rx.finditer(scope):
+            before = scope[max(0, m.start() - 20):m.start()]
+            after = scope[m.end():m.end() + 24]
+            if _QTY_NOT_BEFORE.search(before) or _QTY_NOT_AFTER.match(after):
+                continue
+            found.append(int(m.group(1)))
     found = [q for q in found if 1 <= q <= 20]
     return max(found) if found else 1
 
@@ -180,7 +224,7 @@ def _order_quantity(first: "PageState", last: "PageState") -> int:
     names the same quantity ("2 Adults ₹1,000") and does not say "per
     person", its figure is taken to cover them all.
     """
-    qty = _quantity(last.full_text)
+    qty = _quantity(last.full_text, last.line_items)
     if qty <= 1:
         return 1
     if _quantity(first.full_text) == qty and not _PER_UNIT_RE.search(first.full_text or ""):
@@ -218,6 +262,7 @@ def _stated_total(state: "PageState") -> Optional[float]:
     from capture.state_extractor import _PROMO_THRESHOLD_RE
     lines = [ln.strip() for ln in (state.full_text or "").splitlines() if ln.strip()]
     best = {}                     # rank -> amount (last seen)
+    zero_total = False
     for i, raw_line in enumerate(lines):
         # Parenthetical notes are not the label: "Order Total (₹100 off):
         # ₹457" is a total of ₹457. Testing the whole line for "off" skipped
@@ -248,9 +293,9 @@ def _stated_total(state: "PageState") -> Optional[float]:
                 and _PAYMENT_OFFER.search(raw_line)):
             continue
         amount = _final_amount_after(line, first_money) if first_money and label is not line else parse_money(line)
-        if _PAY_HEADING.search(line) and not amount:
+        if _PAY_HEADING.search(line) and amount is None:
             continue          # "Choose how to pay": a heading, not a total
-        if (not amount and i + 1 < len(lines) and _STANDALONE_AMOUNT.match(lines[i + 1])
+        if (amount is None and i + 1 < len(lines) and _STANDALONE_AMOUNT.match(lines[i + 1])
                 and not _is_instalment(lines[i + 1])):
             # <div><span>Total</span><span>₹457</span></div> renders as two
             # lines: the label on one, the amount on the next. The next line
@@ -258,15 +303,25 @@ def _stated_total(state: "PageState") -> Optional[float]:
             # ₹50" is a heading over another row, and reading it replaced the
             # real ₹457 total.
             amount = parse_money(lines[i + 1])
-        if not amount:
+        if amount is None:
             continue
-        rank = 1 if is_sub else (3 if _PAYABLE.search(line) else 2)
+        if amount == 0:
+            # A ₹0 total counts only if the page states no other: an empty
+            # header mini-cart ("Total: ₹0.00") must not replace the order's.
+            zero_total = True
+            continue
+        # Ranked by the LABEL: "Total ₹299 - Save ₹50 when you pay via UPI"
+        # is a plain total with an offer after it, and "you pay" in that
+        # note promoted it over the real "Order Total ₹457".
+        rank = 1 if is_sub else (3 if _PAYABLE.search(label) else 2)
         best[rank] = amount
     # A subtotal is never preferred to a real total ("Subtotal ₹299 ... Total
     # ₹457" is a ₹457 order). But a cart drawer that states ONLY a subtotal
     # is still the shop's own figure for the basket, and better than a
     # number the crawler picked off the page.
-    return best[max(best)] if best else None
+    if best:
+        return best[max(best)]
+    return 0.0 if zero_total else None
 
 
 def _is_an_order_breakdown(first: "PageState", last: "PageState") -> bool:
@@ -529,7 +584,11 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                 priced = re.sub(r"\b(?:on\s+)?orders?\s+(?:above|over|of|worth)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?"
                                 r"|\b(?:above|over|min(?:imum)?(?:\s+order)?)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?"
                                 r"|\b(?:save|saving|savings|cash\s*back|discount|off)\s*(?:up\s*to\s*)?(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?"
-                                r"|(?:[₹$€£]|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?\s*(?:cash\s*back|off|discount|saved)\b",
+                                r"|(?:[₹$€£]|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?\s*(?:cash\s*back|off|discount|saved)\b"
+                                # ...nor a benefit cap: "Complimentary travel
+                                # insurance (cover up to ₹5,00,000)", "Free
+                                # screen protection up to ₹10,000".
+                                r"|" + _BENEFIT_CAP,
                                 " ", _WORTH_RE.sub(" ", label), flags=re.IGNORECASE)
                 # Prefix ("₹49", "Rs. 49") and suffix ("49/-", "10 USD") forms.
                 positive = [a for a in re.findall(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*([\d,]+(?:\.\d+)?)"
@@ -843,10 +902,15 @@ def _clock_after(text: str, m) -> str:
         return clock
     # The match itself may run onto the next line ("ends in\n0" for a
     # `ends in\s*\d` pattern), so measure from the phrase's own line.
-    tail = text[m.start():].split("\n", 2)
+    tail = text[m.start():].split("\n", 3)
     phrase_on_line = m.group(0).split("\n")[0]
     if len(tail) > 1 and not tail[0][len(phrase_on_line):].strip(" :-–"):
-        nxt = tail[1].strip()
+        # innerText puts a blank line between block elements
+        # (<h3>Offer ends in</h3><div>00:04:59</div>): skip one.
+        rest = tail[1:]
+        if rest and not rest[0].strip() and len(rest) > 1:
+            rest = rest[1:]
+        nxt = rest[0].strip() if rest else ""
         if nxt and len(nxt) <= 40:
             return _find_clock(nxt)
     return ""
@@ -1138,4 +1202,5 @@ def run_layer1(trace: FunnelTrace) -> List[Violation]:
     violations += detect_immortal_account(trace)
     violations += detect_price_comparison_prevention(trace)
     violations += detect_bait_and_switch(trace)
-    return violations
+    from .dedupe import dedupe_across_steps
+    return dedupe_across_steps(violations)

@@ -334,5 +334,16 @@ test("the page key keeps a product-id parameter and nothing else", () => {
   assert.strictEqual(C.productIdParam(new URL("https://s.test/p?utm_source=x")), "");
 });
 
+// --- eleventh code review (November 2026) ----------------------------------
+test("a Flipkart pid is validated like every other id", () => {
+  assert.strictEqual(C.productKey("https://www.flipkart.com/x/p/itm123?pid=MOBGHWFHABCD1234"), "flipkart.com:MOBGHWFHABCD1234");
+  assert.strictEqual(C.productKey("https://www.flipkart.com/x/p/itmabc123?pid=%3Cscript%3E"), "flipkart.com:itmabc123");
+});
+
+test("an id starting with 91 is not a phone number", () => {
+  assert.strictEqual(C.redact("ITEM919876543210"), "ITEM919876543210");
+  assert.ok(!C.redact("Call +91 98765 43210").includes("98765"));
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy — Ulterior by The Odyssey</title>
 <meta name="description" content="What the Ulterior browser extension and website read, store and send. Short version: the extension sends nothing anywhere.">
-<link rel="stylesheet" href="/landing/landing.css?v=20261128">
+<link rel="stylesheet" href="/landing/landing.css?v=20261129">
 </head>
 <body>
 
@@ -69,7 +69,9 @@
       (<code>storage.local</code>), limited to 400 products and 180 days. Turn it off or clear it from the
       extension's popup.</li>
     <li><strong>Your watchlist</strong> &mdash; products you chose to watch: the product's name and link as you
-      saw them (the link without anything after a &ldquo;?&rdquo;), your target price, the prices seen, and the
+      saw them (the link with nothing after a &ldquo;?&rdquo; except a product-id parameter, for example
+      <code>?pid=&hellip;</code> or <code>?product_id=42</code>, when the shop needs it to open the product),
+      your target price, the prices seen, and the
       price alerts you were shown. Up to 100 products, on your device only; remove any of them on the
       watchlist page.</li>
     <li><strong>Your settings</strong> (on-page alerts, price check, price history, community prices and
@@ -151,6 +153,6 @@
   </div>
 </footer>
 
-<script src="/landing/landing.js?v=20261128" defer></script>
+<script src="/landing/landing.js?v=20261129" defer></script>
 </body>
 </html>

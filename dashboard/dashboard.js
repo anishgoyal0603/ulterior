@@ -514,8 +514,10 @@ async function verifyEvidence() {
   if (!selectedJobId) return;
   const out = document.getElementById("trust-result");
   out.textContent = "Checking\u2026";
+  const jobId = selectedJobId;
   try {
-    const v = await authFetch(`/audits/${Number(selectedJobId)}/verify-evidence`);
+    const v = await authFetch(`/audits/${Number(jobId)}/verify-evidence`);
+    if (selectedJobId !== jobId) return;          // another audit is shown now
     const shots = (v.screenshots || []);
     const ok = shots.filter(s => s.status === "match").length;
     const msg = {
@@ -526,6 +528,7 @@ async function verifyEvidence() {
     }[v.status] || v.status;
     out.textContent = msg;
   } catch (err) {
+    if (selectedJobId !== jobId) return;
     out.textContent = "Could not verify: " + err.message;
   }
 }
@@ -622,8 +625,12 @@ async function compareWithBaseline() {
     return;
   }
   out.textContent = "Comparing\u2026";
+  const jobId = selectedJobId;
   try {
-    const c = await authFetch(`/audits/${Number(selectedJobId)}/compare?baseline=${n}`);
+    const c = await authFetch(`/audits/${Number(jobId)}/compare?baseline=${n}`);
+    // Switched to another audit meanwhile: this baseline belongs to the old
+    // one and must not be attached to the new one's PDF.
+    if (selectedJobId !== jobId) return;
     baselineId = n;
     const names = (list) => list.map(i => `${i.pattern_code} (${i.step_name})`).join(", ") || "none";
     out.textContent = `Since audit #${n}: ${c.resolved.length} no longer observed [${names(c.resolved)}]; `
@@ -632,6 +639,7 @@ async function compareWithBaseline() {
       + (c.same_site ? "" : " Note: the two audits are of different sites.")
       + " The PDF report will include this comparison.";
   } catch (err) {
+    if (selectedJobId !== jobId) return;
     baselineId = null;
     out.textContent = "Could not compare: " + err.message;
   }
@@ -944,9 +952,14 @@ async function downloadReport() {
   const key = apiKey();
   if (key) opts.headers["X-API-Key"] = key;
   btn.disabled = true;
+  // The audit and baseline as they were when the button was pressed: the
+  // file used to be named after whichever audit was selected by the time
+  // the PDF arrived.
+  const jobId = Number(selectedJobId);
+  const baseline = baselineId;
   try {
-    const extra = baselineId ? `?baseline=${Number(baselineId)}` : "";
-    const r = await fetch(`${API}/audits/${Number(selectedJobId)}/report.pdf${extra}`, opts);
+    const extra = baseline ? `?baseline=${Number(baseline)}` : "";
+    const r = await fetch(`${API}/audits/${jobId}/report.pdf${extra}`, opts);
     // 403 with a key is "not for your organisation", not a bad key: say so
     // without locking the dashboard (as authFetch does).
     if (r.status === 403 && key) throw new Error("This report is not available for your organisation.");
@@ -955,7 +968,7 @@ async function downloadReport() {
     const url = URL.createObjectURL(await r.blob());
     const a = document.createElement("a");
     a.href = url;
-    a.download = `ulterior-audit-${Number(selectedJobId)}.pdf`;
+    a.download = `ulterior-audit-${jobId}.pdf`;
     document.body.append(a);
     a.click();
     a.remove();

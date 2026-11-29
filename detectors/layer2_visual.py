@@ -35,6 +35,10 @@ def _distance(a, b) -> float:
     return ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
 
 
+_CLOSE_CONTROL_RE = re.compile(r"^\s*(?:[x×✕✖✗]|close|dismiss|cancel|back|close (?:this|dialog|popup|window))\s*$",
+                               re.IGNORECASE)
+
+
 def detect_interface_interference(trace: FunnelTrace) -> List[Violation]:
     """DP-06: the way to say no is made hard to see next to the way to say yes.
 
@@ -60,7 +64,10 @@ def detect_interface_interference(trace: FunnelTrace) -> List[Violation]:
         # interference with a purchase decision.
         if not _COMMERCIAL_RE.search(state.full_text or ""):
             continue
-        others = [b for b in state.buttons if b.role != "decline"]
+        # A close icon ("×", "Close", "Dismiss") is neither side of the
+        # choice: pairing "No thanks" with the dialog's "×" compared two ways
+        # of saying no. As in the extension (CLOSE_CONTROL_RE).
+        others = [b for b in state.buttons if b.role != "decline" and not _CLOSE_CONTROL_RE.match(b.text or "")]
         seen = set()
         for decline in declines:
             if not decline.bbox:

@@ -92,7 +92,11 @@ DECLINE_CHOICE_RE = re.compile(
     # "no", but not the "No" of "No-Cost EMI" / "No extra charge": those are
     # payment options, not a refusal of the add-on.
     r"\b(no(?!\s*-?\s*(?:cost|extra|hidden|fee|charge|interest))|don'?t|do not|skip|without|not\s+(now|required|needed)|"
-    r"i'?ll\s+take|none|free)\b", re.IGNORECASE)
+    # "free", but not "Interest-free EMI" / "Worry-free delivery" /
+    # "Hassle-free returns": "-" is a word boundary, so \bfree\b matched
+    # them and a paid default beside them was reported as basket sneaking.
+    r"i'?ll\s+take|none|(?<![-\u2010\u2011])(?<!interest )(?<!hassle )(?<!worry )(?<!risk )(?<!duty )"
+    r"(?<!toll )(?<!tax )(?<!cost )\bfree)\b", re.IGNORECASE)
 
 
 def is_recurring_label(text: str) -> bool:

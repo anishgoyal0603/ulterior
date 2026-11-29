@@ -224,6 +224,9 @@
   // processing fee ₹49", and matching it erased the amount itself.
   const THRESHOLD_CLAUSE_RE = /(\(|\b)(free\s+)?(?:(?:on\s+)?(?:orders?|cart|basket)\s+(?:value\s+)?)?(above|over|under|below|upto|up\s*to|min(imum)?|less\s+than|more\s+than|worth|till|until)\b[^)\n]{0,30}?(₹|rs\.?|inr)\s*[\d,]+(\.\d+)?\)?/gi;
   // "Save ₹100", "₹50 cashback", "Flat ₹40 off": savings, not the price.
+  // A benefit cap is not a price: "Complimentary travel insurance (cover up
+  // to ₹5,00,000)", "Free screen protection up to ₹10,000".
+  const BENEFIT_CAP_RE = /(?:\bcover(?:age)?\s*(?:of|up\s*to|upto|worth|for)?|\bsum\s+insured\s*(?:of)?|\binsured\s+(?:for|up\s*to|upto)|\bup\s*to|\bupto)\s*(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?/gi;
   const SAVING_CLAUSE_RE = /\b(?:save|saving|savings|cash\s*back|discount|off)\s*(?:up\s*to\s*)?(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?|(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?\s*(?:cash\s*back|off|discount|saved)\b/gi;
 
   function amountForLabel(labelEl) {
@@ -231,7 +234,10 @@
     // ...and never a note in brackets: "Order Total (You save ₹100)",
     // "Delivery fee (Save ₹40)", "₹457 (incl. ₹82 GST)" -- the note's figure
     // is a saving, a tax or a condition, not this row's amount.
-    const own = C.parseAmounts(textOf(labelEl).replace(THRESHOLD_CLAUSE_RE, " ").replace(/\([^)]*\)/g, " "));
+    // ...nor an unbracketed saving: "Delivery Fee — Save ₹40", "Order Total
+    // — You save ₹100".
+    const own = C.parseAmounts(textOf(labelEl).replace(THRESHOLD_CLAUSE_RE, " ").replace(/\([^)]*\)/g, " ")
+      .replace(SAVING_CLAUSE_RE, " "));
     if (own.length) return own[own.length - 1].value;
     let row = labelEl.parentElement;
     for (let i = 0; row && i < 3; i++, row = row.parentElement) {
@@ -453,8 +459,9 @@
       "input[type=checkbox], input[type=radio], [role=checkbox], [role=radio], [role=switch]");
   }
 
-  // "No-Cost EMI" / "No extra charge" are ways to pay, not a refusal.
-  const DECLINE_CHOICE_RE = /\b(no(?!\s*-?\s*(?:cost|extra|hidden|fee|charge|interest))|don'?t|do not|skip|without|not\s+(now|required|needed)|i'?ll\s+take|none|free)\b/i;
+  // "No-Cost EMI" / "No extra charge" are ways to pay, not a refusal, and
+  // "Interest-free EMI" / "Worry-free delivery" are not "free".
+  const DECLINE_CHOICE_RE = /\b(no(?!\s*-?\s*(?:cost|extra|hidden|fee|charge|interest))|don'?t|do not|skip|without|not\s+(now|required|needed)|i'?ll\s+take|none|(?<![-\u2010\u2011])(?<!interest )(?<!hassle )(?<!worry )(?<!risk )(?<!duty )(?<!toll )(?<!tax )(?<!cost )\bfree)\b/i;
   // Paying for ONE purchase in instalments is not a subscription
   // (kept in step with EMI_RE in detectors/vocab.py).
   const EMI_RE = /\b(emi|emis|instal+ments?|pay\s*later|no[\s-]cost)\b/i;
@@ -482,7 +489,8 @@
       if (!label) return;
       // "worth ₹99" is the value of something given free, not its price.
       // ...nor is an order threshold ("Free Gift Wrap on orders above ₹499").
-      const priced = label.replace(WORTH_RE, " ").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ");
+      const priced = label.replace(WORTH_RE, " ").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ")
+        .replace(BENEFIT_CAP_RE, " ");
       const amounts = C.parseAmounts(priced).filter((a) => a.value > 0);
       const isRadio = el.type === "radio" || el.getAttribute("role") === "radio";
 
@@ -827,7 +835,21 @@
   /** Pop-ups on screen now: real dialogs, and the fixed overlays most shops
    *  use instead. Each gets a signature from its words (numbers removed, so
    *  a changing countdown inside it does not make it a "new" pop-up). */
+  // One DOM walk per scan: forced action, scare pop-ups and nagging each
+  // asked for the dialogs, and each walk read getComputedStyle on thousands
+  // of elements. content.js brackets a scan with beginScan()/endScan().
+  let dialogCache = null, scanning = false;
+  function beginScan() { scanning = true; dialogCache = null; }
+  function endScan() { scanning = false; dialogCache = null; }
+
   function dialogs() {
+    if (scanning && dialogCache) return dialogCache;
+    const out = findDialogs();
+    if (scanning) dialogCache = out;
+    return out;
+  }
+
+  function findDialogs() {
     const cands = new Set(document.querySelectorAll("[role=dialog], [role=alertdialog], [aria-modal=true], dialog[open]"));
     const vw = window.innerWidth || 1, vh = window.innerHeight || 1;
     // Framework apps mount overlays deep (#__next > div > div > div > div >
@@ -835,7 +857,7 @@
     // descending into hidden subtrees or into an overlay already found, and
     // count only overlays big enough to matter so sticky headers and chat
     // bubbles cannot fill the cap first.
-    let budget = 5000;
+    let budget = 3000;
     const walk = (parent, depth) => {
       for (const el of parent.children) {
         if (--budget < 0 || cands.size > 60) return;
@@ -843,7 +865,11 @@
         if (cs.display === "none" || cs.visibility === "hidden") continue;
         if (cs.position === "fixed" || cs.position === "sticky") {
           const r = el.getBoundingClientRect();
-          if (Math.min(r.width, vw) * Math.min(r.height, vh) >= 0.12 * vw * vh) { cands.add(el); continue; }
+          // A fixed element holding a whole page's worth of text is an app
+          // shell (position:fixed; inset:0 around the entire SPA), not a
+          // pop-up: look inside it, or every dialog in the app is missed.
+          const big = Math.min(r.width, vw) * Math.min(r.height, vh) >= 0.12 * vw * vh;
+          if (big && (el.textContent || "").length <= 900) { cands.add(el); continue; }
         }
         if (depth < 8) walk(el, depth + 1);
       }
@@ -1051,6 +1077,7 @@
   }
 
   root.UlteriorDetect = {
+    beginScan, endScan,
     isVisible, textOf, amountNodes, prominentPrice, findTotal, findFees, isCheckoutPage,
     quantities, buyButtons, preselectedFindings, trickWordingFindings, confirmShamingFindings,
     interferenceFindings, findCountdowns, urgencyNotes, CLICKABLE, clickableText, looksLikeCartOrCheckout,

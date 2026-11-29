@@ -7,7 +7,9 @@
  *
  * Kept in storage.local on your device: for each watched product, the
  * product id, the name and link YOU chose to watch (link without its query
- * string), your target, and the prices seen. Up to 100 products. Removing a
+ * string, except a product-id parameter such as ?pid= or ?product_id= that
+ * the shop needs to open the product -- see C.cleanProductUrl), your target,
+ * and the prices seen. Up to 100 products. Removing a
  * product removes all of it.
  */
 (function (root) {

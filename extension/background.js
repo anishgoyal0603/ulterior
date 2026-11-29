@@ -144,7 +144,11 @@ ext.runtime.onMessage.addListener((msg, sender, reply) => {
   // Only the extension's own popup may ask for a scan; a page cannot.
   const fromExtension = typeof sender.url === "string" && sender.url.startsWith(ext.runtime.getURL(""));
   if (msg.type === "SCAN_TAB" && Number.isInteger(msg.tabId) && fromExtension) {
-    ext.scripting.executeScript({ target: { tabId: msg.tabId }, files: FILES })
+    // Mark the injection as a hand-started scan first, so content.js binds
+    // itself to this one page (see MANUAL there). On an auto-run page the
+    // script is already loaded and the mark changes nothing.
+    ext.scripting.executeScript({ target: { tabId: msg.tabId }, func: () => { globalThis.__ulteriorManual = true; } })
+      .then(() => ext.scripting.executeScript({ target: { tabId: msg.tabId }, files: FILES }))
       .then(() => reply({ ok: true }))
       .catch((e) => reply({ ok: false, error: String((e && e.message) || e) }));
     return true;

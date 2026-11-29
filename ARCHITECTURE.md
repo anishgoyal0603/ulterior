@@ -200,7 +200,7 @@ cancel route, DP-10 only from a pop-up the shopper closed that came back
 
 ## 8. What the test suite actually proves
 
-92 Python tests and 12 Node tests. The ones that carry weight:
+Over 700 Python tests (`RUNNING.md` has the current count) and a Node suite for the extension core. The ones that carry weight:
 
 | Test file | What would break without it |
 |---|---|

@@ -473,13 +473,28 @@ def _text_near_button(state, button, chars: int = 400, occurrence: int = 0, tota
     # such headings wherever they are -- between two plans' buttons too --
     # before pairing buttons with lines; aligning from the end only handled a
     # heading above the first button.
-    k = 0
-    while len(exact_lines) > total and k < len(exact_lines) - 1:
-        if (exact_lines[k + 1] - exact_lines[k] <= 3
-                and offsets[exact_lines[k + 1]] - offsets[exact_lines[k]] <= 240):
+    #
+    # First the headings that announce a mailing list: the line right after
+    # them says "newsletter" / "updates". Only then, if there are still more
+    # lines than buttons, the proximity rule -- scanned from the END, where
+    # footers are. Scanning from the top deleted the button of a compact
+    # plan card ("Basic ₹99/month / Subscribe / Pro ₹499/month / Subscribe")
+    # and shifted every button onto the wrong card.
+    def _close(a, b):
+        return b - a <= 3 and offsets[b] - offsets[a] <= 240
+
+    for k in range(len(exact_lines) - 2, -1, -1):
+        if len(exact_lines) <= total:
+            break
+        here, nxt = exact_lines[k], exact_lines[k + 1]
+        between = "\n".join(lines[here + 1:nxt])
+        if _close(here, nxt) and between.strip() and _matches_any(between, NON_COMMITMENT_SUBSCRIBE):
             del exact_lines[k]
-        else:
-            k += 1
+    k = len(exact_lines) - 2
+    while len(exact_lines) > total and k >= 0:
+        if _close(exact_lines[k], exact_lines[k + 1]):
+            del exact_lines[k]
+        k -= 1
     exact = [offsets[k] + lines[k].lower().find(low) for k in exact_lines]
     if exact:
         # The n-th button with this text is the n-th line that is that text:

@@ -312,6 +312,11 @@ def test_price_history_remembers_what_you_saw_and_can_be_cleared(ctx, fresh, sit
     popup.click("#clear-history")
     popup.wait_for_timeout(300)
     assert ctx.sw.evaluate("chrome.storage.local.get(null)").get("ph_index") is None
+    # ...and the tab's stored results drop the cleared readings at once, so
+    # the popup opened again does not show them (eleventh review).
+    stored_tab = ctx.sw.evaluate("(k) => chrome.storage.session.get(k).then(r => r[k])", "tab:%d" % r["tabId"])
+    assert stored_tab.get("history") is None, stored_tab.get("history")
+    assert not [x for x in (stored_tab.get("price") or {}).get("series", []) if x.get("src") == "you"]
     popup.close()
 
 
@@ -522,6 +527,22 @@ def test_savings_no_cost_emi_and_free_rows_are_not_charges(ctx, fresh, site):
     r = results_for(ctx, "r10-checkout.html", want=lambda r: r.get("total"))
     assert r["total"]["value"] == "₹899", r.get("total")
     assert "DP-02" not in codes(r) and "DP-08" not in codes(r) and "DP-12" not in codes(r), r["findings"]
+
+
+def test_unbracketed_savings_free_wording_and_an_app_shell(ctx, fresh, site):
+    """Eleventh review: "Delivery Fee — Save ₹40" beside FREE is no fee and
+    "Order Total — You save ₹100" beside ₹1,299 is ₹1,299; "Interest-free
+    EMI" and "Worry-free ... (₹79)" are not refusals; and a pop-up inside a
+    position:fixed app shell is still seen."""
+    fresh.goto(f"{site}/shop/r11-product.html")
+    results_for(ctx, "r11-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/r11-checkout.html")
+    r = results_for(ctx, "r11-checkout.html", want=lambda r: r.get("total"))
+    assert r["total"]["value"] == "₹1,299", r.get("total")
+    assert "DP-02" not in codes(r) and "DP-08" not in codes(r), r["findings"]
+    debug = r.get("debug") or {}
+    assert str(debug.get("Pop-ups on screen", "0")) != "0", debug
 
 
 def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):

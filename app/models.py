@@ -3,6 +3,14 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, Text, ForeignKey, Index
 from sqlalchemy.orm import declarative_base, relationship
 
+
+def _utcnow_naive():
+    """UTC without a tzinfo, like every other timestamp the app writes
+    (app/tasks.py _utcnow). The columns are timezone-naive: an aware value
+    written to PostgreSQL "timestamp without time zone" is converted to the
+    SESSION time zone first, so mixing the two shifted rows by hours."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
 Base = declarative_base()
 
 
@@ -17,7 +25,7 @@ class AuditJob(Base):
     site_name = Column(String(200))
     adapter_name = Column(String(100))     # which adapter was used
     status = Column(String(20), default="pending")   # pending | running | done | failed
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=_utcnow_naive)
     completed_at = Column(DateTime, nullable=True)
     error_message = Column(Text, nullable=True)
     # JSON record of how automatic funnel discovery went: which stages it
@@ -92,7 +100,7 @@ class ExtensionReport(Base):
     __tablename__ = "extension_reports"
 
     id = Column(Integer, primary_key=True, index=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    created_at = Column(DateTime, default=_utcnow_naive, index=True)
     site = Column(String(120), index=True)
     version = Column(String(20))
     page_type = Column(String(20))
@@ -122,4 +130,4 @@ class PriceObservation(Base):
     site = Column(String(60), index=True)
     price = Column(Float)
     observed_on = Column(Date, index=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=_utcnow_naive)

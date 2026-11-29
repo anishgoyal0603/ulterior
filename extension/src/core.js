@@ -278,7 +278,7 @@
     [/\b(?:\d{13,19}|\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}|\d{4}([ -])\d{6}\2\d{4,5})\b/g, "[CARD]"],
     [/\b\d{4}[ -]?\d{4}[ -]?\d{4}\b/g, "[ID]"],
     // Not inside a longer code: "SKU9876543210" is not a phone number.
-    [/(?:\+?91[\s-]?|(?<![A-Za-z0-9])0|(?<![A-Za-z0-9]))[6-9](?:[\s-]?\d){9}\b/g, "[PHONE]"],
+    [/(?:(?<![A-Za-z0-9])\+?91[\s-]?|(?<![A-Za-z0-9])0|(?<![A-Za-z0-9]))[6-9](?:[\s-]?\d){9}\b/g, "[PHONE]"],
     [/\b[A-Z]{5}[0-9]{4}[A-Z]\b/g, "[PAN]"],
     [/\b(pnr|booking\s*id|order\s*id|booking\s*ref(erence)?)\s*(no\.?|number)?\s*[:#-]?\s*[A-Z0-9-]{5,}/gi, "$1 [REF]"],
   ];
@@ -369,8 +369,10 @@
       return `${site}:${m[1].toUpperCase()}`;
     }
     if (site === "flipkart.com") {
+      // Validated like every other id parameter (productIdParam): a raw
+      // query value could fail the server's key format or run past 230 chars.
       const pid = u.searchParams.get("pid");
-      if (pid) return `${site}:${pid}`;
+      if (pid && /^[A-Za-z0-9_-]{1,40}$/.test(pid)) return `${site}:${pid}`;
       if ((m = path.match(/\/p\/(itm[a-z0-9]+)/i))) return `${site}:${m[1]}`;
     }
     if (site === "myntra.com" && (m = path.match(/\/(\d{5,})\/buy/))) return `${site}:${m[1]}`;
