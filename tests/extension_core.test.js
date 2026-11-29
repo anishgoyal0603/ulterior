@@ -317,5 +317,22 @@ test("payment offers are not totals; a lower total is not a match", () => {
   assert.strictEqual(C.judgeJourney({ price: 4599 }, 4599, 1, [], 0).kind, "match");
 });
 
+// --- tenth code review (November 2026) -------------------------------------
+test("product keys always fit the server's key format", () => {
+  const KEY_RE = /^([a-z0-9.-]{3,60}):([A-Za-z0-9/_.~%+-]{1,160})(?:\?[A-Za-z_]{1,20}=[A-Za-z0-9_-]{1,40})?$/;
+  for (const url of ["https://shop.test/p/shirt-(blue),m:x", "https://shop.test/p/a;b!c*d'e@f=g&h$",
+                     "https://shop.test/index.php?route=product/product&product_id=42",
+                     "https://shop.test/p/" + "\u00e9".repeat(100)]) {
+    const key = C.productKey(url);
+    assert.ok(KEY_RE.test(key), key);
+  }
+  assert.strictEqual(C.productKey("https://shop.test/p/shirt-(blue)"), "shop.test:/p/shirt-%28blue%29");
+});
+
+test("the page key keeps a product-id parameter and nothing else", () => {
+  assert.strictEqual(C.productIdParam(new URL("https://s.test/p?product_id=42&utm_source=x")), "product_id=42");
+  assert.strictEqual(C.productIdParam(new URL("https://s.test/p?utm_source=x")), "");
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

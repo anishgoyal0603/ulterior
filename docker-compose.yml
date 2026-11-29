@@ -95,6 +95,10 @@ services:
     # heartbeat in the database (see docs/operations.md).
     healthcheck:
       disable: true
+    # On "docker compose stop" the worker finishes the page it is on (it
+    # waits for running audits, up to a 60-90 s walk). Docker's default is
+    # 10 s and then SIGKILL, which killed every audit in flight.
+    stop_grace_period: 120s
     environment:
       APP_ENV: ${APP_ENV:-production}
       DEBUG: "false"

@@ -223,6 +223,8 @@
   // not a condition: it is the first word of "Order Total ₹457" and "Order
   // processing fee ₹49", and matching it erased the amount itself.
   const THRESHOLD_CLAUSE_RE = /(\(|\b)(free\s+)?(?:(?:on\s+)?(?:orders?|cart|basket)\s+(?:value\s+)?)?(above|over|under|below|upto|up\s*to|min(imum)?|less\s+than|more\s+than|worth|till|until)\b[^)\n]{0,30}?(₹|rs\.?|inr)\s*[\d,]+(\.\d+)?\)?/gi;
+  // "Save ₹100", "₹50 cashback", "Flat ₹40 off": savings, not the price.
+  const SAVING_CLAUSE_RE = /\b(?:save|saving|savings|cash\s*back|discount|off)\s*(?:up\s*to\s*)?(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?|(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?\s*(?:cash\s*back|off|discount|saved)\b/gi;
 
   function amountForLabel(labelEl) {
     // The label's own amount ("Total ₹457"), unless it is only a condition.
@@ -235,7 +237,8 @@
     for (let i = 0; row && i < 3; i++, row = row.parentElement) {
       const t = textOf(row);
       if (t.length > 200) break;
-      const unconditional = t.replace(THRESHOLD_CLAUSE_RE, " ");
+      // ...nor a saving: "Delivery FREE <span>You save ₹40</span>" is free.
+      const unconditional = t.replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ");
       const free = /\b(free|waived)\b/i.test(unconditional);
       // A value cell can hold a condition too: "FREE (on orders above ₹499)"
       // -- even with the amount in its own element ("above <b>₹499</b>"),
@@ -249,7 +252,7 @@
       // be in the row's unconditional text ("₹49 (Free above ₹499)" keeps
       // ₹49; "above <b>₹499</b>" alone keeps nothing).
       const nodes = amountNodes(row, 20).filter((a) => !a.struck && !labelEl.contains(a.el)
-        && C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " "))
+        && C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " "))
           .some((x) => unconditional.includes(x.raw)));
       if (nodes.length) {
         if (free && nodes.every((a) => a.value <= 0)) return 0;
@@ -450,7 +453,8 @@
       "input[type=checkbox], input[type=radio], [role=checkbox], [role=radio], [role=switch]");
   }
 
-  const DECLINE_CHOICE_RE = /\b(no|don'?t|do not|skip|without|not\s+(now|required|needed)|i'?ll\s+take|none|free)\b/i;
+  // "No-Cost EMI" / "No extra charge" are ways to pay, not a refusal.
+  const DECLINE_CHOICE_RE = /\b(no(?!\s*-?\s*(?:cost|extra|hidden|fee|charge|interest))|don'?t|do not|skip|without|not\s+(now|required|needed)|i'?ll\s+take|none|free)\b/i;
   // Paying for ONE purchase in instalments is not a subscription
   // (kept in step with EMI_RE in detectors/vocab.py).
   const EMI_RE = /\b(emi|emis|instal+ments?|pay\s*later|no[\s-]cost)\b/i;
@@ -478,7 +482,7 @@
       if (!label) return;
       // "worth ₹99" is the value of something given free, not its price.
       // ...nor is an order threshold ("Free Gift Wrap on orders above ₹499").
-      const priced = label.replace(WORTH_RE, " ").replace(THRESHOLD_CLAUSE_RE, " ");
+      const priced = label.replace(WORTH_RE, " ").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ");
       const amounts = C.parseAmounts(priced).filter((a) => a.value > 0);
       const isRadio = el.type === "radio" || el.getAttribute("role") === "radio";
 
@@ -825,12 +829,26 @@
    *  a changing countdown inside it does not make it a "new" pop-up). */
   function dialogs() {
     const cands = new Set(document.querySelectorAll("[role=dialog], [role=alertdialog], [aria-modal=true], dialog[open]"));
-    for (const el of document.querySelectorAll("body > *, body > * > *, body > * > * > *")) {
-      if (cands.size > 40) break;
-      const cs = getComputedStyle(el);
-      if ((cs.position === "fixed" || cs.position === "sticky") && cs.display !== "none") cands.add(el);
-    }
     const vw = window.innerWidth || 1, vh = window.innerHeight || 1;
+    // Framework apps mount overlays deep (#__next > div > div > div > div >
+    // .modal): three levels missed them. Walk deeper, on a budget, without
+    // descending into hidden subtrees or into an overlay already found, and
+    // count only overlays big enough to matter so sticky headers and chat
+    // bubbles cannot fill the cap first.
+    let budget = 5000;
+    const walk = (parent, depth) => {
+      for (const el of parent.children) {
+        if (--budget < 0 || cands.size > 60) return;
+        const cs = getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden") continue;
+        if (cs.position === "fixed" || cs.position === "sticky") {
+          const r = el.getBoundingClientRect();
+          if (Math.min(r.width, vw) * Math.min(r.height, vh) >= 0.12 * vw * vh) { cands.add(el); continue; }
+        }
+        if (depth < 8) walk(el, depth + 1);
+      }
+    };
+    if (document.body) walk(document.body, 0);
     const out = [];
     for (const el of cands) {
       if (!isVisible(el)) continue;

@@ -103,7 +103,11 @@ def _client_ip(request) -> str:
     header and trivially bypass rate limiting by rotating a fake value.
     """
     if config.TRUST_PROXY_HEADERS:
-        forwarded = request.headers.get("x-forwarded-for")
+        # EVERY X-Forwarded-For header, joined: headers.get() returns only
+        # the first, and behind a proxy that appends a SECOND header (rather
+        # than extending the client's), that first one is the client's own
+        # invention -- a fresh value per request walked past every limit.
+        forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
         if forwarded:
             # Proxies APPEND the address they saw, so the trustworthy entry is
             # counted from the RIGHT: with one proxy in front (Railway, nginx)

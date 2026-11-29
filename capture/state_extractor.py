@@ -166,6 +166,11 @@ URGENCY_PATTERNS = [
     # generalized number-near-scarcity-word catch-all, added after real-data
     # gap analysis surfaced phrasings like "20 units left", "96 item(s) left"
     r"\d+[^.\n]{0,20}(left|in stock|remaining)",
+    # Hinglish and Hindi, as in the extension (core.js URGENCY_PATTERNS).
+    r"\bjaldi\s+(karein|karo|kare|kijiye)\b", r"\bsirf\s+\d+\s+(bache|bacha|baki|baaki|left)\b",
+    r"\boffer\s+(khatam|samapt)\b", r"\bstock\s+khatam\b",
+    r"जल्दी\s*करें", r"(सिर्फ़|सिर्फ|केवल)\s*\d+\s*(बचे|बचा|शेष)", r"ऑफ़र\s*(खत्म|समाप्त)", r"ऑफर\s*(खत्म|समाप्त)",
+    r"सीमित\s*समय", r"तेज़ी\s*से\s*बिक",
 ]
 
 
@@ -906,6 +911,9 @@ DISMISS_PATTERNS = [
     r"^\s*[x✕✖×]\s*$", r"\bclose\b", r"\bdismiss\b", r"\bnot now\b",
     r"\bno thanks?\b", r"\bmaybe later\b", r"\blater\b", r"\bskip\b",
     r"\bcancel\b", r"\bcontinue without\b", r"\bdecline\b", r"\bno,? ",
+    # Hinglish / Hindi refusals and close buttons.
+    r"\babhi\s+nahi\b", r"\bnahi[,.]?\s*(chahiye|thanks)\b", r"\bband\s+karein\b",
+    r"नहीं,?\s*धन्यवाद", r"अभी\s*नहीं", r"छोड़ें", r"रहने\s*दें", r"बंद\s*करें", r"बाद\s*में",
 ]
 
 

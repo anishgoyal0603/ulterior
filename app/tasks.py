@@ -100,39 +100,60 @@ def _build_adhoc_adapter(target_urls: List[str]) -> SiteAdapter:
     return SiteAdapter(site_name=site_name, funnel_steps=steps)
 
 
+def _fenced(job_id: int, attempt: int):
+    """The WHERE clause that makes a write belong to one attempt: the row is
+    still running, still on this attempt, and nobody asked it to stop. A
+    worker that stalled past JOB_STALE_SECONDS and was replaced can then no
+    longer finish over the top of its replacement."""
+    return [AuditJob.id == job_id, AuditJob.status == "running", AuditJob.attempts == attempt]
+
+
 def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[List[str]],
-             use_llm: bool = False, auto_discover: bool = False):
+             use_llm: bool = False, auto_discover: bool = False, attempt: Optional[int] = None):
+    import shutil
     db = SessionLocal()
+    final_dir = os.path.join(DEFAULT_EVIDENCE_DIR, f"job_{job_id}")
+    work_dir = None
     try:
         job = db.get(AuditJob, job_id)
         if job is None:
             return      # deleted before a worker reached it
         if job.status == "cancelled":
             return      # cancelled between the claim and now
-        job.status = "running"
-        db.commit()
+        if attempt is None:
+            # Called directly (tests, scripts): claim it here, as a worker would.
+            if job.status != "running":
+                job.status = "running"
+                job.attempts = (job.attempts or 0) + 1
+                job.heartbeat_at = _utcnow()
+                db.commit()
+            attempt = job.attempts or 0
+            if not job.attempts:
+                job.attempts = attempt = 1
+                db.commit()
 
         def should_stop() -> bool:
             """Checked by the walker before every step, so "Stop this audit"
-            stops the browser within one page instead of after the walk."""
+            stops the browser within one page instead of after the walk --
+            and so does losing the job to another attempt."""
             with SessionLocal() as check:
                 row = check.get(AuditJob, job_id)
-                return row is None or bool(row.cancel_requested)
+                return (row is None or bool(row.cancel_requested) or row.status != "running"
+                        or (row.attempts or 0) != attempt)
 
-        # Screenshots go in a directory of this job's own. They used to be
-        # named from the adapter and step alone, and discovery's step names are
-        # the fixed literals entry/product/cart/checkout -- so EVERY discovery
-        # audit ever run wrote to the same five files. Job 1's stored evidence
-        # path then displayed job 2's screenshots, and deleting job 2 removed
-        # the file job 1 still pointed at. On Windows two concurrent audits of
-        # one adapter also collided on the open file handle and aborted.
-        evidence_dir = os.path.join(DEFAULT_EVIDENCE_DIR, f"job_{job_id}")
+        # Screenshots go in a folder of THIS ATTEMPT's own, and only become
+        # the audit's evidence (job_<id>/) once this attempt's results are
+        # committed. Two attempts of one job (a stalled worker and its
+        # replacement) used to write into the same folder at once, and a
+        # failed attempt's extra screenshots stayed next to the next one's.
+        work_dir = os.path.join(DEFAULT_EVIDENCE_DIR, f"job_{job_id}.a{attempt}.tmp")
+        shutil.rmtree(work_dir, ignore_errors=True)
 
         if auto_discover and target_urls:
             # Discovery mode: one URL in, and the crawler finds its own way to
             # the checkout. The URL was already SSRF-validated in
             # submit_audit_job before this job row was created.
-            trace = walk_discovered_funnel(target_urls[0], screenshot_dir=evidence_dir,
+            trace = walk_discovered_funnel(target_urls[0], screenshot_dir=work_dir,
                                            should_stop=should_stop)
             site_name = trace.site_name
         else:
@@ -140,41 +161,35 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
                 adapter = ADAPTER_REGISTRY[adapter_name]
             else:
                 adapter = _build_adhoc_adapter(target_urls)
-            trace = walk_funnel(adapter, screenshot_dir=evidence_dir, should_stop=should_stop)
+            trace = walk_funnel(adapter, screenshot_dir=work_dir, should_stop=should_stop)
             site_name = adapter.site_name
 
         # A stopped walk is not analysed: findings from half a funnel would
         # read as a complete audit.
         violations = [] if getattr(trace, "cancelled", False) else audit(trace, use_llm=use_llm)
 
-        # Deleted while the browser was walking: write nothing, and remove
-        # the screenshots it took -- otherwise findings would be inserted for
-        # an audit that no longer exists (an FK error on PostgreSQL, orphan
-        # rows on SQLite) and the files would never be cleaned up.
-        try:
-            db.refresh(job)
-        except Exception:
-            db.rollback()
-            if db.get(AuditJob, job_id) is None:
-                import shutil
-                shutil.rmtree(evidence_dir, ignore_errors=True)
-                logger.info("Audit job %s was deleted while running; its results were discarded", job_id)
-                return
-            raise
-
-        # Cancelled while the browser was walking: stop here, before any
-        # finding is written. The screenshots already taken stay on disk
-        # (until the retention purge) in case the person wants to look.
-        if job.cancel_requested:
-            job.status = "cancelled"
-            job.site_name = site_name
-            job.completed_at = datetime.now(timezone.utc)
-            job.error_message = ("Cancelled before it finished. No findings were recorded; "
-                                 "screenshots taken so far are kept until the retention period ends.")
-            db.commit()
+        db.expire_all()
+        job = db.get(AuditJob, job_id)
+        if job is None:
+            # Deleted while the browser was walking: write nothing.
+            logger.info("Audit job %s was deleted while running; its results were discarded", job_id)
             return
 
-        job.site_name = site_name
+        # Cancelled while the browser was walking: stop here, before any
+        # finding is written. The screenshots already taken are kept (until
+        # the retention period ends) in case the person wants to look.
+        if job.cancel_requested:
+            done = db.execute(sa_update(AuditJob).where(*_fenced(job_id, attempt)).values(
+                status="cancelled", site_name=site_name, completed_at=_utcnow(),
+                error_message=("Cancelled before it finished. No findings were recorded; "
+                               "screenshots taken so far are kept until the retention period ends."))).rowcount
+            db.commit()
+            if done == 1:
+                _promote(work_dir, final_dir)
+                work_dir = None
+            return
+
+        safe_discovery = None
         if trace.discovery:
             # The notes quote button and link text straight off the audited
             # page ("Clicked 'Deliver to Rahul Sharma, +91 98765 43210' ...").
@@ -185,42 +200,62 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
             for field in ("notes", "stages_reached", "stages_not_found"):
                 if isinstance(safe_discovery.get(field), list):
                     safe_discovery[field] = redact_list(safe_discovery[field])
-            job.discovery_json = json.dumps(safe_discovery)
-        job.status = "done"
-        job.completed_at = datetime.now(timezone.utc)
 
-        stored = []
+        # Screenshot paths as they will be once promoted to job_<id>/.
+        def final_path(path):
+            return os.path.join(final_dir, os.path.basename(path)) if path else path
+
+        records, stored = [], []
         for v in violations:
             # PRIVACY: everything derived from captured page content is
             # redacted before it touches the database. Numeric evidence
             # (prices, contrast ratios, pixel dimensions) survives intact —
             # that's the actual proof of a violation and carries no PII.
             evidence_json = json.dumps(redact_evidence(v.evidence))
-            record = ViolationRecord(
-                job_id=job.id, pattern_code=v.pattern_code, pattern_name=v.pattern_name,
+            shot = (trace.screenshots.get(v.step_name.split(" -> ")[-1].strip())
+                    or trace.screenshots.get(v.step_name.split(" -> ")[0].strip()))
+            records.append(ViolationRecord(
+                job_id=job_id, pattern_code=v.pattern_code, pattern_name=v.pattern_name,
                 step_name=v.step_name, confidence=v.confidence, layer=v.layer,
                 explanation=redact(v.explanation),
                 evidence_json=evidence_json,
                 # "cart -> checkout": the finding shows on the LAST page named
                 # (where the fee appears), so that is the screenshot it cites.
-                screenshot_path=(trace.screenshots.get(v.step_name.split(" -> ")[-1].strip())
-                                 or trace.screenshots.get(v.step_name.split(" -> ")[0].strip())),
-            )
-            db.add(record)
+                screenshot_path=final_path(shot),
+            ))
             stored.append({
-                "pattern_code": record.pattern_code, "step_name": record.step_name,
-                "layer": record.layer, "confidence": record.confidence,
-                "explanation": record.explanation, "evidence": json.loads(evidence_json),
+                "pattern_code": v.pattern_code, "step_name": v.step_name,
+                "layer": v.layer, "confidence": v.confidence,
+                "explanation": redact(v.explanation), "evidence": json.loads(evidence_json),
             })
 
-        # Fingerprint the evidence exactly as stored, in the same commit as the
-        # findings, so a report can later be checked against it.
-        job.evidence_manifest_json = json.dumps(
-            build_manifest(job.id, site_name, trace.screenshots, stored)
-        )
-        # What each of the 13 patterns could and could not be checked on.
-        job.coverage_json = json.dumps(assess_coverage(trace, [s_["pattern_code"] for s_ in stored]))
+        # ONE fenced write: the row becomes "done" only if it is still this
+        # attempt's, still running and not asked to stop -- and the findings
+        # go in the same transaction. If another attempt took the job over,
+        # or it was cancelled at the last moment, nothing of this attempt is
+        # written (before, both attempts inserted findings, doubling every
+        # count and overwriting the evidence manifest).
+        won = db.execute(sa_update(AuditJob).where(
+            *_fenced(job_id, attempt),
+            func.coalesce(AuditJob.cancel_requested, 0) == 0,
+        ).values(
+            status="done", completed_at=_utcnow(), site_name=site_name,
+            discovery_json=json.dumps(safe_discovery) if safe_discovery is not None else AuditJob.discovery_json,
+            # Fingerprint the evidence exactly as stored, in the same commit
+            # as the findings, so a report can later be checked against it.
+            evidence_manifest_json=json.dumps(build_manifest(job_id, site_name, trace.screenshots, stored)),
+            # What each of the 13 patterns could and could not be checked on.
+            coverage_json=json.dumps(assess_coverage(trace, [s_["pattern_code"] for s_ in stored])),
+        )).rowcount
+        if won != 1:
+            db.rollback()
+            logger.info("Audit job %s attempt %s lost the job (replaced, cancelled or deleted); "
+                        "its results were discarded", job_id, attempt)
+            return
+        db.add_all(records)
         db.commit()
+        _promote(work_dir, final_dir)
+        work_dir = None
     except Exception as e:
         # SECURITY: never persist or return the raw exception/traceback to a
         # client. A DB connection failure raises an error whose text contains
@@ -229,55 +264,51 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
         # an operator can see it); the client gets only the exception type.
         logger.exception("Audit job %s failed", job_id)
 
-        # ROLL BACK FIRST, for two independent reasons.
-        #
-        # 1. If the exception came from the commit above, SQLAlchemy has
-        #    deactivated the transaction and EVERY later statement on this
-        #    session raises PendingRollbackError -- including the ones right
-        #    here that try to record the failure. That second exception
-        #    escaped into a Future nobody inspects, so the job sat at
-        #    "running" forever and the dashboard polled it until the user gave
-        #    up. A job that fails must be able to say so.
-        #
-        # 2. Violations are added one at a time before a single commit, so a
-        #    failure part-way through left half of them pending in the session
-        #    -- and the commit below would have flushed them alongside
-        #    status="failed" and a completed_at that was already assigned. The
-        #    user got a report marked failed that nonetheless carried four of
-        #    its nine findings, which is a truncated compliance report
-        #    presented as a real one.
+        # Roll back first: after a failed commit every later statement on
+        # this session raises, and half-added findings must not be flushed
+        # alongside status="failed".
         try:
             db.rollback()
         except Exception:
             logger.exception("Rollback failed for audit job %s", job_id)
 
+        message = (f"Audit failed ({type(e).__name__}). "
+                   f"See server logs for details (job id {job_id}).")
+        # Fenced too: a stalled attempt that fails late must not mark failed
+        # a job its replacement is running or has finished.
+        where = _fenced(job_id, attempt) if attempt is not None else [AuditJob.id == job_id]
         try:
-            job = db.get(AuditJob, job_id)
-            if job is not None:
-                job.status = "failed"
-                job.completed_at = datetime.now(timezone.utc)
-                job.error_message = (
-                    f"Audit failed ({type(e).__name__}). "
-                    f"See server logs for details (job id {job_id})."
-                )
-                db.commit()
+            db.execute(sa_update(AuditJob).where(*where).values(
+                status="failed", completed_at=_utcnow(), error_message=message))
+            db.commit()
         except Exception:
-            # Last resort: a fresh session, because this one may be unusable.
             logger.exception("Could not mark audit job %s failed on its own session", job_id)
             try:
                 with SessionLocal() as recovery:
-                    row = recovery.get(AuditJob, job_id)
-                    if row is not None:
-                        row.status = "failed"
-                        row.error_message = (
-                            f"Audit failed ({type(e).__name__}). "
-                            f"See server logs for details (job id {job_id})."
-                        )
-                        recovery.commit()
+                    recovery.execute(sa_update(AuditJob).where(*where).values(
+                        status="failed", error_message=message))
+                    recovery.commit()
             except Exception:
                 logger.exception("Audit job %s could not be marked failed at all", job_id)
     finally:
         db.close()
+        # Whatever did not become the audit's evidence goes: a lost, failed or
+        # deleted attempt leaves no stray screenshots behind.
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _promote(work_dir: str, final_dir: str) -> None:
+    """Make this attempt's screenshots the audit's evidence folder."""
+    import shutil
+    if not work_dir or not os.path.isdir(work_dir):
+        return
+    shutil.rmtree(final_dir, ignore_errors=True)
+    try:
+        os.replace(work_dir, final_dir)
+    except OSError:
+        shutil.copytree(work_dir, final_dir, dirs_exist_ok=True)
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def submit_audit_job(adapter_name: Optional[str] = None, target_urls: Optional[List[str]] = None,
@@ -298,15 +329,53 @@ def submit_audit_job(adapter_name: Optional[str] = None, target_urls: Optional[L
         for url in target_urls:
             validate_target_url(url)  # raises UnsafeURLError on anything unsafe
 
+    request_json = json.dumps({"adapter_name": adapter_name, "target_urls": target_urls,
+                               "use_llm": bool(use_llm), "auto_discover": bool(auto_discover)})
+
+    def same_request(row) -> bool:
+        try:
+            return json.loads(row.request_json or "null") == json.loads(request_json)
+        except ValueError:
+            return False
+
     db = SessionLocal()
+    # The per-workspace limit is a count followed by an insert. Two requests
+    # at once both counted 2 of 3 and both inserted. They now take turns:
+    # in this process with a lock, across processes (PostgreSQL) with a
+    # transaction-scoped advisory lock on the workspace.
+    with _submit_lock:
+        return_id = _submit_locked(db, org, idempotency_key, same_request, request_json, adapter_name,
+                                   authorization, enforce_limit)
+    if return_id is None:
+        raise RuntimeError("audit was not created")
+    job_id, created = return_id
+    if created and config.RUN_AUDIT_WORKERS:
+        dispatch(job_id)
+    return job_id
+
+
+_submit_lock = threading.Lock()
+
+
+def _submit_locked(db, org, idempotency_key, same_request, request_json, adapter_name,
+                   authorization, enforce_limit):
     try:
+        if db.get_bind().dialect.name == "postgresql":
+            from sqlalchemy import text
+            db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"audit-submit:{org or ''}"})
         if idempotency_key:
             existing = (db.query(AuditJob)
                         .filter(AuditJob.idempotency_key == idempotency_key, AuditJob.org == org)
                         .first())
             if existing is not None:
                 if existing.status not in ("failed", "cancelled"):
-                    return existing.id     # the same request sent twice makes one audit
+                    # The same request sent twice makes one audit. A
+                    # DIFFERENT request under the same key is a client bug,
+                    # and answering with the other site's audit would hide it.
+                    if not same_request(existing):
+                        raise ValueError("This Idempotency-Key was already used for a different audit request. "
+                                         "Use a new key for a new request.")
+                    return existing.id, False
                 # A retry after a failure or a stop is a NEW attempt. Reusing
                 # the key used to hand back the dead audit forever. The old
                 # row gives the key up so the new one can hold it.
@@ -327,8 +396,7 @@ def submit_audit_job(adapter_name: Optional[str] = None, target_urls: Optional[L
             adapter_name=adapter_name or "self-serve", status="pending", org=org,
             idempotency_key=idempotency_key, attempts=0,
             authorization_json=json.dumps(authorization) if authorization else None,
-            request_json=json.dumps({"adapter_name": adapter_name, "target_urls": target_urls,
-                                     "use_llm": bool(use_llm), "auto_discover": bool(auto_discover)}),
+            request_json=request_json,
         )
         db.add(job)
         try:
@@ -341,15 +409,14 @@ def submit_audit_job(adapter_name: Optional[str] = None, target_urls: Optional[L
                       .first()) if idempotency_key else None
             if winner is None:
                 raise
-            return winner.id
+            if not same_request(winner):
+                raise ValueError("This Idempotency-Key was already used for a different audit request. "
+                                 "Use a new key for a new request.")
+            return winner.id, False
         db.refresh(job)
-        job_id = job.id
+        return job.id, True
     finally:
         db.close()
-
-    if config.RUN_AUDIT_WORKERS:
-        dispatch(job_id)
-    return job_id
 
 
 class TooManyActiveAudits(RuntimeError):
@@ -386,14 +453,23 @@ def claim(job_id: int) -> Optional[dict]:
         if updated != 1:
             return None
         job = db.get(AuditJob, job_id)
-        return json.loads(job.request_json) if job.request_json else None
+        if not job.request_json:
+            return None
+        request = json.loads(job.request_json)
+        # Which attempt this worker owns: every later write is fenced on it.
+        request["__attempt"] = job.attempts
+        return request
 
 
-def _heartbeat(job_id: int, stop: threading.Event) -> None:
+def _heartbeat(job_id: int, stop: threading.Event, attempt: Optional[int] = None) -> None:
     while not stop.wait(config.JOB_HEARTBEAT_SECONDS):
         try:
             with SessionLocal() as db:
-                db.query(AuditJob).filter(AuditJob.id == job_id, AuditJob.status == "running") \
+                # Only this attempt's heartbeat keeps the job alive.
+                q = db.query(AuditJob).filter(AuditJob.id == job_id, AuditJob.status == "running")
+                if attempt is not None:
+                    q = q.filter(AuditJob.attempts == attempt)
+                q \
                   .update({AuditJob.heartbeat_at: _utcnow()}, synchronize_session=False)
                 db.commit()
         except Exception:
@@ -406,12 +482,13 @@ def _claim_and_run(job_id: int) -> None:
         if request is None:
             return
         stop = threading.Event()
-        beat = threading.Thread(target=_heartbeat, args=(job_id, stop), daemon=True,
+        beat = threading.Thread(target=_heartbeat, args=(job_id, stop, request.get("__attempt")), daemon=True,
                                 name=f"heartbeat-{job_id}")
         beat.start()
         try:
             _run_job(job_id, request.get("adapter_name"), request.get("target_urls"),
-                     request.get("use_llm", False), request.get("auto_discover", False))
+                     request.get("use_llm", False), request.get("auto_discover", False),
+                     attempt=request.get("__attempt"))
         finally:
             stop.set()
     finally:
@@ -463,15 +540,15 @@ def recover_jobs(dispatch_pending: bool = True) -> dict:
         # back to "pending" -- and two browsers then ran the same audit.
         for jid, heartbeat_at, attempts, has_request, cancel_requested in stale:
             if not has_request:
-                values = {"status": "failed", "completed_at": now,
+                values = {"status": "failed", "completed_at": _utcnow(),
                           "error_message": "The server restarted while this audit was running. Please run it again."}
                 kind = "failed"
             elif cancel_requested:
-                values = {"status": "cancelled", "completed_at": now,
+                values = {"status": "cancelled", "completed_at": _utcnow(),
                           "error_message": "Cancelled. The worker stopped before it finished."}
                 kind = "cancelled"
             elif (attempts or 0) >= config.JOB_MAX_ATTEMPTS:
-                values = {"status": "failed", "completed_at": now,
+                values = {"status": "failed", "completed_at": _utcnow(),
                           "error_message": (f"The audit worker stopped {attempts} times while running this "
                                             "audit, so it was not retried again. Please run it again later.")}
                 kind = "failed"
@@ -496,7 +573,7 @@ def recover_jobs(dispatch_pending: bool = True) -> dict:
                                   AuditJob.created_at < stale_before_naive).all()]
             for jid in no_request:
                 row = db.get(AuditJob, jid)
-                row.status, row.completed_at = "failed", now
+                row.status, row.completed_at = "failed", _utcnow()
                 row.error_message = "The server restarted before this audit started. Please run it again."
                 failed += 1
             db.commit()

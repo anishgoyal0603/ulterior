@@ -175,7 +175,29 @@ def purge_expired() -> int:
         db.close()
     for evidence in doomed:
         remove_evidence(evidence)
+    _remove_abandoned_attempt_folders()
     return removed
+
+
+def _remove_abandoned_attempt_folders(max_age_seconds: int = 24 * 3600) -> None:
+    """An attempt writes to job_<id>.a<n>.tmp and promotes it on success; a
+    worker killed mid-walk leaves its folder behind. Remove day-old ones."""
+    import time
+    from capture.funnel_walker import DEFAULT_EVIDENCE_DIR
+    try:
+        names = os.listdir(DEFAULT_EVIDENCE_DIR)
+    except OSError:
+        return
+    now = time.time()
+    for name in names:
+        if not (name.startswith("job_") and name.endswith(".tmp")):
+            continue
+        path = os.path.join(DEFAULT_EVIDENCE_DIR, name)
+        try:
+            if now - os.path.getmtime(path) > max_age_seconds:
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

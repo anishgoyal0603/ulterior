@@ -128,6 +128,15 @@ def validate_target_url(url: str) -> str:
     if not hostname:
         raise UnsafeURLError("URL has no hostname.")
 
+    # A port the browser cannot use ("99999", "abc", "0") fails here, with a
+    # reason, instead of inside a worker after the job was queued.
+    try:
+        port = parsed.port
+    except ValueError:
+        raise UnsafeURLError("URL has an invalid port.")
+    if port is not None and not 1 <= port <= 65535:
+        raise UnsafeURLError("URL has an invalid port.")
+
     # Reject obvious loopback/internal hostnames outright before even
     # attempting DNS resolution.
     lowered = hostname.lower()

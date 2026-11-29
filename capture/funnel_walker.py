@@ -87,8 +87,15 @@ def walk_funnel(adapter: SiteAdapter, screenshot_dir: str = DEFAULT_EVIDENCE_DIR
         allow_file_urls = any((step.url or "").startswith("file://")
                               for step in adapter.funnel_steps)
 
+    if should_stop is not None and should_stop():
+        trace.cancelled = True       # stopped before any page was opened
+        return trace
+
     with playwright_session() as p:
-        browser = launch_browser(p, headless=headless)
+        # Only an adapter for this server's own practice store may use the
+        # proxy that trusts PUBLIC_BASE_URL.
+        browser = launch_browser(p, headless=headless,
+                                 trust_own_server=bool(getattr(adapter, "trusted_origin", None)))
         # Closed on EVERY path: a goto, click or screenshot that throws
         # used to skip the close at the end.
         try:
@@ -216,10 +223,32 @@ def _dismiss_interruptions(page, state: PageState) -> List[str]:
                     (ctl.get_attribute("aria-label") or "").strip()
                 if not _looks_like_dismiss(ctl_text):
                     continue
+                # A hidden "Close" (a second template, an off-screen copy)
+                # cannot be clicked by a user; clicking it with force-free
+                # Playwright times out or hits something else.
+                if not ctl.is_visible():
+                    continue
                 ctl.click(timeout=1500)
-                page.wait_for_timeout(200)
+                # Recorded as a refusal only if the interruption really went
+                # away (allowing a closing animation). A click that did
+                # nothing is not the user saying no, and DP-10 would
+                # otherwise call the same, never-closed modal a nag that
+                # "came back".
+                for _ in range(5):
+                    page.wait_for_timeout(200)
+                    if not _still_showing(el):
+                        break
+                if _still_showing(el):
+                    continue
                 dismissed.append(signature)
                 break
             except Exception:
                 continue
     return dismissed
+
+
+def _still_showing(el) -> bool:
+    try:
+        return bool(el.is_visible())
+    except Exception:
+        return False          # detached from the page: it closed

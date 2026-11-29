@@ -386,14 +386,20 @@
       } catch (e) { /* keep our own path */ }
     }
     p = p.replace(/\/+$/, "") || "/";
+    // Characters a path may carry raw -- ( ) , : ; ! * ' @ = & $ -- but the
+    // server's key format does not: percent-encode them, or every reading
+    // for "/p/shirt-(blue),m" was refused by /community and never shared.
+    const safe = (s, n) => s.replace(/[^A-Za-z0-9/_.~%+-]/g,
+      (c) => encodeURIComponent(c).replace(/[!'()*]/g, (x) => "%" + x.charCodeAt(0).toString(16).toUpperCase()))
+      .slice(0, n).replace(/%[0-9A-Fa-f]?$/, "");
     // Stores that route products by query string (OpenCart's
     // ?route=product/product&product_id=42, many PHP shops) would otherwise
     // collapse every product into one key. Only a known product-id
     // parameter is kept -- never the rest of the query.
     const idParam = productIdParam(u);
-    if (idParam) return `${site}:${p.slice(0, 120)}?${idParam}`;
+    if (idParam) return `${site}:${safe(p, 120)}?${idParam}`;
     if (p === "/") return null;
-    return `${site}:${p.slice(0, 160)}`;
+    return `${site}:${safe(p, 160)}`;
   }
 
   // -------------------------------------------------------------- colour
@@ -771,7 +777,7 @@
     VERSION, SUPPORTED_SITES, parseAmounts, formatINR, FEE_LABEL_RE, TOTAL_LABELS, PAY_BUTTON_RE, BUY_VERB_RE,
     PAID_ADDON_RE, BENEFIT_RE, DECLINE_RE, URGENCY_PATTERNS, GUILT_PATTERNS,
     RECURRING_BILLING_PATTERNS, DOUBLE_NEGATIVE_PATTERNS, OPT_OUT_LABEL_PATTERNS, isOptOutLabel,
-    QTY_RE, ITEM_COUNT_RE, disclosesCharges, isShaming, redact, normalizeQuotes, clip, siteOf, productKey,
+    QTY_RE, ITEM_COUNT_RE, disclosesCharges, isShaming, redact, normalizeQuotes, clip, siteOf, productKey, productIdParam,
     parseColor, contrastRatio, over, parseCountdown, fmtClock, judgeJourney,
     PATTERN_NAMES, DISCLAIMER, HELPLINE, buildReport,
     CONSENT_TERMS_RE, CONSENT_MARKETING_RE, APP_WALL_RE, APP_WALL_BLOCK_RE, CONTINUE_ON_WEB_RE,

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from .taxonomy import BY_CODE, PROVABLE, CORROBORATED, INDICATIVE, clamp_confidence
 from .vocab import BENEFIT_RE, DECLINE_CHOICE_RE, EMI_RE, PAID_ADDON_RE, is_recurring_label
 from capture.funnel_walker import FunnelTrace
-from capture.state_extractor import PageState, format_money, parse_money
+from capture.state_extractor import _MONEY_RE, PageState, format_money, money_symbol, parse_money
 
 
 @dataclass
@@ -120,6 +120,74 @@ _STANDALONE_AMOUNT = re.compile(
 _PAY_HEADING = re.compile(r"\b(how|ways?|choose|select|proceed|continue|options?|method)\b[^\n]{0,20}\bto\s+pay\b"
                           r"|\bproceed\s+to\b", re.IGNORECASE)
 
+_PAYMENT_OFFER = re.compile(
+    r"\b(cash\s*back|save|saving|savings|discount|coupon|off|upi|wallet|bank|card|scan|qr|instant|"
+    r"effective|offer|paytm|gpay|phonepe|net\s*banking)\b", re.IGNORECASE)
+
+
+def _final_amount_after(line: str, first_money) -> Optional[float]:
+    """The last amount in the run that follows the label.
+
+    "Total ₹899 ₹457" renders a struck-through original next to the price
+    charged; the charged one is last. The run stops at the first word, so
+    "Order Total ₹457 You save ₹100" still reads ₹457.
+    """
+    amount = parse_money(first_money.group(0))
+    end = first_money.end()
+    for m in _MONEY_RE.finditer(line, end):
+        if re.search(r"[A-Za-z\u0900-\u097F]", line[end:m.start()]):
+            break
+        amount = parse_money(m.group(0)) or amount
+        end = m.end()
+    return amount
+
+
+_CURRENCY_ALIASES = {"rs": "₹", "rs.": "₹", "inr": "₹", "usd": "$", "eur": "€", "gbp": "£"}
+
+
+def _norm_currency(cur) -> str:
+    cur = (cur or "").strip().lower()
+    return _CURRENCY_ALIASES.get(cur, cur)
+
+
+def _same_currency(a, b) -> bool:
+    """False only when both are known and differ."""
+    a, b = _norm_currency(a), _norm_currency(b)
+    return not (a and b and a != b)
+
+
+_QTY_RES = (
+    re.compile(r"\b(?:qty|quantity)\s*[:=]?\s*(\d{1,2})\b", re.IGNORECASE),
+    re.compile(r"\b(\d{1,2})\s*(?:x\s+)?(?:adults?|passengers?|travell?ers?|tickets?|guests?|seats?|persons?|people)\b"
+               r"(?!\s*(?:left|remaining|available|sold|booked|viewing|watching|bought))",
+               re.IGNORECASE),
+    re.compile(r"(?:^|\s)[x×]\s*(\d{1,2})\b"),
+)
+_PER_UNIT_RE = re.compile(r"\b(?:per\s+(?:person|adult|passenger|ticket|traveller|traveler|seat|guest|item|unit)|each|/\s*(?:person|adult|pax))\b",
+                          re.IGNORECASE)
+
+
+def _quantity(text: str) -> int:
+    found = [int(m.group(1)) for rx in _QTY_RES for m in rx.finditer(text or "")]
+    found = [q for q in found if 1 <= q <= 20]
+    return max(found) if found else 1
+
+
+def _order_quantity(first: "PageState", last: "PageState") -> int:
+    """How many units the final total is for, when the first price is per unit.
+
+    Only multiplied when the first page quotes a unit price: if it already
+    names the same quantity ("2 Adults ₹1,000") and does not say "per
+    person", its figure is taken to cover them all.
+    """
+    qty = _quantity(last.full_text)
+    if qty <= 1:
+        return 1
+    if _quantity(first.full_text) == qty and not _PER_UNIT_RE.search(first.full_text or ""):
+        return 1
+    return qty
+
+
 def _is_instalment(text: str) -> bool:
     return bool(EMI_RE.search(text or "") or re.search(
         r"/\s*(?:mo|month|yr|year)\b|\bper\s+(?:month|year)\b", text or "", re.IGNORECASE))
@@ -161,12 +229,25 @@ def _stated_total(state: "PageState") -> Optional[float]:
         if _is_instalment(raw_line):
             continue
         line = re.sub(r"\([^)]*\)", " ", raw_line)
-        is_sub = bool(_SUBTOTAL.search(line))
-        if not is_sub and not _FINAL_TOTAL.search(line):
+        # The label is the text before the first amount. "Order Total ₹457
+        # You save ₹100" is a total with a savings note after it: testing the
+        # whole line for "save" threw the real total away.
+        first_money = _MONEY_RE.search(line)
+        label = line[:first_money.start()] if first_money else line
+        if not (_SUBTOTAL.search(label) or _FINAL_TOTAL.search(label)):
+            label = line              # "₹457 Order Total": label after the amount
+        is_sub = bool(_SUBTOTAL.search(label))
+        if not is_sub and not _FINAL_TOTAL.search(label):
             continue
-        if _NOT_A_TOTAL.search(line) or _PROMO_THRESHOLD_RE.search(line):
+        if _NOT_A_TOTAL.search(label) or _PROMO_THRESHOLD_RE.search(line):
             continue
-        amount = parse_money(line)
+        # "You pay ₹440 with UPI" / "Pay via HDFC card, you pay ₹420": a
+        # payment-method offer, not the order total.
+        if (re.search(r"\b(?:you|to)\s+pay\b", label, re.IGNORECASE)
+                and not re.search(r"\b(?:total|payable)\b", label, re.IGNORECASE)
+                and _PAYMENT_OFFER.search(raw_line)):
+            continue
+        amount = _final_amount_after(line, first_money) if first_money and label is not line else parse_money(line)
         if _PAY_HEADING.search(line) and not amount:
             continue          # "Choose how to pay": a heading, not a total
         if (not amount and i + 1 < len(lines) and _STANDALONE_AMOUNT.match(lines[i + 1])
@@ -287,6 +368,9 @@ def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
         return violations
 
     first, last = priced_states[0], priced_states[-1]
+    # A ₹ quote compared with a $ checkout is not one purchase measured twice.
+    if not _same_currency(first.price_currency, last.price_currency):
+        return violations
 
     # Drip pricing is a claim about ONE purchase measured at two points: what
     # you were quoted, and what you are finally asked to pay. If the last page
@@ -329,8 +413,13 @@ def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
         if itemised is not None and _is_an_order_breakdown(first, last):
             final_total = itemised
 
-    if final_total and first.price and final_total > first.price * 1.02:  # >2% tolerance for rounding
-        hidden = round(final_total - first.price, 2)
+    # Two tickets at ₹500 are a ₹1,000 order before any fee. Comparing the
+    # per-ticket quote with the order total reported the second ticket as a
+    # concealed charge.
+    qty = _order_quantity(first, last)
+    base = round(first.price * qty, 2) if first.price else first.price
+    if final_total and base and final_total > base * 1.02:  # >2% tolerance for rounding
+        hidden = round(final_total - base, 2)
         # The page's own currency. Printing a rupee sign on a dollar
         # checkout would make every figure in the finding suspect.
         cur = last.price_currency or first.price_currency or ""
@@ -345,7 +434,7 @@ def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
         # never a fee row: on a ₹49 item with a ₹49 delivery fee, the fee was
         # being removed as "the product" and DP-08 went silent.
         def _at_product_price(li):
-            return abs(li["price"] - first.price) <= max(first.price * 0.02, 1)
+            return any(abs(li["price"] - p) <= max(p * 0.02, 1) for p in {first.price, base})
         product_named = any(_at_product_price(li) and li not in undisclosed for li in last.line_items)
         if not product_named:
             for li in undisclosed:
@@ -382,12 +471,14 @@ def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
             evidence={
                 "evidence_tier": PROVABLE,
                 "disclosed_price": first.price, "final_total": final_total,
-                "hidden_amount": hidden,
+                "hidden_amount": hidden, "quantity": qty,
                 "undisclosed_line_items": [li["name"] for li in undisclosed],
             },
             layer=1,
             explanation=(f"Price disclosed at '{first.step_name}' was "
-                         f"{format_money(first.price, cur)}, but the final total at "
+                         f"{format_money(first.price, cur)}"
+                         + (f" each ({format_money(base, cur)} for {qty})" if qty > 1 else "")
+                         + f", but the final total at "
                          f"'{last.step_name}' is {format_money(final_total, cur)} -- "
                          f"{format_money(hidden, cur)} in charges were not shown upfront."),
         ))
@@ -434,11 +525,17 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                 # ("Free Gift Wrap (₹0)", "Complimentary 1-year Warranty").
                 # "worth ₹99" is the value of something given free, not a charge.
                 # ...nor is an order threshold ("Free Gift Wrap on orders above ₹499").
+                # ...nor a saving ("Save ₹100 with complimentary warranty").
                 priced = re.sub(r"\b(?:on\s+)?orders?\s+(?:above|over|of|worth)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?"
-                                r"|\b(?:above|over|min(?:imum)?(?:\s+order)?)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?",
+                                r"|\b(?:above|over|min(?:imum)?(?:\s+order)?)\s*(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?"
+                                r"|\b(?:save|saving|savings|cash\s*back|discount|off)\s*(?:up\s*to\s*)?(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?"
+                                r"|(?:[₹$€£]|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?\s*(?:cash\s*back|off|discount|saved)\b",
                                 " ", _WORTH_RE.sub(" ", label), flags=re.IGNORECASE)
-                positive = [a for a in re.findall(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*([\d,]+(?:\.\d+)?)", priced, re.IGNORECASE)
-                            if float(a.replace(",", "") or 0) > 0]
+                # Prefix ("₹49", "Rs. 49") and suffix ("49/-", "10 USD") forms.
+                positive = [a for a in re.findall(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*([\d,]+(?:\.\d+)?)"
+                                                  r"|([\d,]+(?:\.\d+)?)\s*(?:/-|\b(?:usd|inr|eur|gbp)\b)",
+                                                  priced, re.IGNORECASE)
+                            for a in [a[0] or a[1]] if float(a.replace(",", "") or 0) > 0]
                 if not positive and (_WORTH_RE.search(label) or priced != _WORTH_RE.sub(" ", label)):
                     amount = 0.0
                 if not positive and (amount == 0 or re.search(r"\b(free|complimentary|included|no\s+charge)\b",
@@ -539,7 +636,9 @@ def detect_fake_urgency(trace: FunnelTrace) -> List[Violation]:
         kind, first_value, second_value = "", "", ""
         for p, v1, v2 in clocks:
             s1, s2 = _clock_to_seconds(v1), _clock_to_seconds(v2)
-            if s1 is not None and s2 is not None and s2 >= s1:
+            # An expired timer reading 00:00:00 on both loads is a finished
+            # sale, not a clock that refuses to move.
+            if s1 is not None and s2 is not None and s1 > 0 and s2 >= s1:
                 kind, first_value, second_value = "countdown", v1, v2
                 break
         if not kind:
@@ -697,7 +796,7 @@ def _clock_to_seconds(value: str):
 # countdown.
 _DEADLINE_PATTERNS = (
     "offer ends", "sale ends", "limited time", "ends in", "expires",
-    "deal ends",
+    "deal ends", "khatam", "samapt", "खत्म", "समाप्त", "सीमित",
 )
 
 # Digits that belong to a PRICE are not a scarcity count. "Rs 7,475 Only 2
@@ -730,6 +829,29 @@ def _count_in(span: str) -> str:
     return best
 
 
+def _clock_after(text: str, m) -> str:
+    """A clock on the phrase's line, or alone on the very next line.
+
+    A timer is often its own element: "Offer ends in" / "00:04:59" renders as
+    two lines, and reading only the first line missed every such timer. The
+    next line is used only when the phrase ends its own line and that line is
+    short (the clock and its units, not another sentence)."""
+    window = text[m.start():m.end() + 48]
+    lines = window.split("\n")
+    clock = _find_clock(lines[0])
+    if clock:
+        return clock
+    # The match itself may run onto the next line ("ends in\n0" for a
+    # `ends in\s*\d` pattern), so measure from the phrase's own line.
+    tail = text[m.start():].split("\n", 2)
+    phrase_on_line = m.group(0).split("\n")[0]
+    if len(tail) > 1 and not tail[0][len(phrase_on_line):].strip(" :-–"):
+        nxt = tail[1].strip()
+        if nxt and len(nxt) <= 40:
+            return _find_clock(nxt)
+    return ""
+
+
 def _extract_urgent_value(text: str, pattern: str) -> str:
     """The VALUE an urgency claim is making, or "" when it is making none.
 
@@ -756,7 +878,7 @@ def _extract_urgent_value(text: str, pattern: str) -> str:
         # clock is a departure time.
         if _is_deadline_pattern(pattern):
             # Far enough for "04 hours 22 minutes 18 seconds", not past the line.
-            clock = _find_clock(text[m.start():m.end() + 48].split("\n")[0])
+            clock = _clock_after(text, m)
             if clock:
                 return clock
         # A COUNT, though, must be inside the phrase itself ("only 2 left").
@@ -765,7 +887,7 @@ def _extract_urgent_value(text: str, pattern: str) -> str:
         # real calendar date was reported as static fake scarcity. A date is
         # not a depleting quantity, and the scarcity patterns that matter all
         # bind the number to a depletion word inside the match.
-        count = _count_in(m.group(0))
+        count = _count_in(m.group(0).split("\n")[0])
         if count:
             return count
     return ""
@@ -776,7 +898,7 @@ def _urgency_value_kind(text: str, patterns: List[str]) -> str:
     kind = ""
     for pattern in patterns:
         for m in re.finditer(pattern, text, re.IGNORECASE):
-            if _is_deadline_pattern(pattern) and _find_clock(text[m.start():m.end() + 48].split("\n")[0]):
+            if _is_deadline_pattern(pattern) and _clock_after(text, m):
                 return "countdown"
             if _count_in(m.group(0)):
                 kind = "count"
@@ -801,17 +923,25 @@ def detect_reference_pricing(trace: FunnelTrace) -> List[Violation]:
         # look for a strikethrough/"was" price and a "now" price on the same page
         # Whole words, and the figure must be written as money: "canvas: 2000"
         # or "was 2000 employees" are not reference prices.
-        was_matches = re.findall(
+        text = state.full_text or ""
+        was_matches = list(re.finditer(
             # \b only after the word-ending labels: after "M.R.P." the dot is
             # already a non-word character, so a \b there never matched and
             # the standard Indian "M.R.P. ₹2,499" was never read.
             r"(?:\b(?:was|mrp|original price|list price)\b|\bm\.r\.p\.?)[:\s]*"
             r"(?:[₹$€£]|\brs\.?|\binr\b)\s?([\d,]+(?:\.\d+)?)",
-            state.full_text, re.IGNORECASE)
+            text, re.IGNORECASE))
         now_price = state.price
         if was_matches and now_price:
+            # The reference price that belongs to THIS price: the one written
+            # nearest to it. On a page with a recommendations shelf the first
+            # "MRP" is often another product's, and comparing it with the
+            # main price invented (or hid) a 70%+ discount.
+            now_at = [m.start() for m in _MONEY_RE.finditer(text) if parse_money(m.group(0)) == now_price]
+            nearest = (min(was_matches, key=lambda w: min(abs(w.start() - p) for p in now_at))
+                       if now_at else was_matches[0])
             try:
-                was_price = float(was_matches[0].replace(",", ""))
+                was_price = float(nearest.group(1).replace(",", ""))
             except ValueError:
                 continue
             if was_price > now_price * 1.0:
@@ -889,7 +1019,12 @@ def detect_price_comparison_prevention(trace: FunnelTrace) -> List[Violation]:
             r"|\.(?:[\w-]*price[\w-]*|product[-_]?(?:name|title))[^{]*\{[^}]*user-select\s*:\s*none", html)
         blocks_context_menu = re.search(
             r"<body[^>]*oncontextmenu\s*=\s*[\"']\s*return\s+false"
-            r"|document\.oncontextmenu\s*=|addEventListener\(\s*[\"']contextmenu[\"'][^)]*preventdefault", html)
+            r"|document\.oncontextmenu\s*=|window\.oncontextmenu\s*=|addeventlistener\(\s*[\"']contextmenu[\"']"
+            # function(e){ e.preventDefault(); } and e => e.preventDefault():
+            # the handler's own "(e)" ended the old [^)]* before the call.
+            # Lower case throughout: `html` is lowered, so the old
+            # "addEventListener" here could never match anything.
+            r"[\s\S]{0,160}?(?:preventdefault\s*\(|return\s+false)", html)
         if targets_price or blocks_context_menu:
             violations.append(Violation(
                 pattern_code="DPAF-OB-PC", pattern_name="Price Comparison Prevention (beyond CCPA-13)",
@@ -967,6 +1102,9 @@ def detect_bait_and_switch(trace: FunnelTrace) -> List[Violation]:
         if len({claimed for _, claimed in promises}) != 1:
             continue
         for btn, claimed in promises[:1]:
+            # A "$49" button and a ₹ page price are not the same promise.
+            if not _same_currency(money_symbol(btn.text or ""), nxt.price_currency):
+                continue
             if nxt.price is not None and abs(nxt.price - claimed) > max(claimed * 0.02, 1):
                 violations.append(Violation(
                     pattern_code="DP-07", pattern_name=BY_CODE["DP-07"].name,

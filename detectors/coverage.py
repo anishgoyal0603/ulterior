@@ -58,6 +58,19 @@ def assess_coverage(trace, observed_codes: Iterable[str]) -> List[dict]:
     # itemised rows: with none extracted, nothing was assessed.
     drip_checked = (len(priced) >= 2 and bool(_STATES_A_TOTAL.search(getattr(priced[-1], "full_text", "") or ""))
                     and bool(getattr(priced[-1], "line_items", None)))
+    drip_reason = "No first price followed by an itemised page stating a total (cart or checkout) was captured."
+    if drip_checked:
+        # The total rose, but the checkout listed only the product row: the
+        # extra charges were never itemised, so none could be named and
+        # "not observed" would overstate what was checked.
+        from detectors.layer1_rules import _stated_total
+        last_p, first_p = priced[-1], priced[0]
+        final = _stated_total(last_p) or last_p.price
+        rows = [li for li in (last_p.line_items or []) if (li.get("price") or 0) > 0]
+        if final and first_p.price and final > first_p.price * 1.02 and len(rows) <= 1:
+            drip_checked = False
+            drip_reason = ("The total was higher than the first price, but the checkout did not itemise the "
+                           "extra charges, so they could not be checked against what was disclosed.")
     reloads = bool(getattr(trace, "reload_pairs", None))
     roles = set((getattr(trace, "step_roles", {}) or {}).values())
     text = _text(states)
@@ -77,8 +90,7 @@ def assess_coverage(trace, observed_codes: Iterable[str]) -> List[dict]:
         "DP-06": need(with_pairs, "No decline option next to an accept option was found to compare."),
         "DP-07": need(len(priced) >= 2, "Fewer than two priced pages, so an advertised price could not be "
                                         "compared with a later one."),
-        "DP-08": need(drip_checked,
-                      "No first price followed by an itemised page stating a total (cart or checkout) was captured."),
+        "DP-08": need(drip_checked, drip_reason),
         "DP-09": need(any_page, "No page was captured."),
         "DP-10": need(n >= 2, "Only one page was captured, so a repeated prompt could not be seen."),
         "DP-11": need(bool(with_boxes), "No page with checkboxes or consent options was captured."),

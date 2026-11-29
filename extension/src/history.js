@@ -23,6 +23,26 @@
   const MIN_GAP_MS = 6 * 3600 * 1000, MAX_AGE_MS = 180 * 24 * 3600 * 1000;
   const CLAIM_SPAN_MS = 12 * 3600 * 1000;
 
+  /** Change a product index (ph_index / watch_index) through the
+   *  background, which applies one change at a time. Two tabs updating the
+   *  index together used to read the same list and each write its own copy,
+   *  so one product dropped out of the index while its record stayed on disk
+   *  -- past "Clear price history" and past the size cap. */
+  async function updateIndex(name, add, remove, max) {
+    if (root.UlteriorIndexUpdate) return root.UlteriorIndexUpdate(name, add, remove, max);
+    try {
+      const r = await ext.runtime.sendMessage({ type: "INDEX_UPDATE", name, add, remove: remove || [], max });
+      if (r && Array.isArray(r.index)) return r;
+    } catch (e) { /* no background (tests): fall through */ }
+    const got = await ext.storage.local.get(name);
+    let index = (got[name] || []).filter((k) => k !== add && !(remove || []).includes(k));
+    if (add) index.push(add);
+    let evicted = [];
+    if (max && index.length > max) { evicted = index.slice(0, index.length - max); index = index.slice(-max); }
+    await ext.storage.local.set({ [name]: index });
+    return { index, evicted };
+  }
+
   const day = (t) => new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
   async function record(key, price, opts) {
@@ -31,7 +51,7 @@
     const store = ext.storage.local;
     const slot = "ph:" + key;
     const now = Date.now();
-    const got = await store.get([slot, INDEX]);
+    const got = await store.get([slot]);
     const entry = got[slot] || { pts: [] };
     let pts = (entry.pts || []).filter((p) => now - p.t < MAX_AGE_MS);
     const last = pts[pts.length - 1];
@@ -48,11 +68,8 @@
     }
 
     const fp = opts.fp && opts.fp.length ? opts.fp : (entry.fp || []);
-    let index = (got[INDEX] || []).filter((k) => k !== key);
-    index.push(key);
-    const evicted = index.length > MAX_PRODUCTS ? index.slice(0, index.length - MAX_PRODUCTS) : [];
-    index = index.slice(-MAX_PRODUCTS);
-    await store.set({ [slot]: { pts, fp, claims, site: C.siteOf(key.split(":")[0]) }, [INDEX]: index });
+    await store.set({ [slot]: { pts, fp, claims, site: C.siteOf(key.split(":")[0]) } });
+    const { index, evicted } = await updateIndex(INDEX, key, [], MAX_PRODUCTS);
     if (evicted.length) await store.remove(evicted.map((k) => "ph:" + k));
 
     const result = insight(pts, price);
@@ -120,9 +137,12 @@
   }
 
   async function clearAll() {
+    // EVERY price record, not only the ones the index lists: a record the
+    // index lost (two tabs at once, an older version) must not survive
+    // "Clear price history".
     const store = ext.storage.local;
-    const got = await store.get(INDEX);
-    const keys = (got[INDEX] || []).map((k) => "ph:" + k);
+    const all = await store.get(null);
+    const keys = Object.keys(all || {}).filter((k) => k.startsWith("ph:"));
     await store.remove(keys.concat([INDEX]));
   }
 

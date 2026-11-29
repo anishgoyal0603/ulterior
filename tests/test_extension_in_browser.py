@@ -510,6 +510,20 @@ def test_label_notes_upi_offers_and_threshold_perks_are_read_right(ctx, fresh, s
     assert "DP-02" not in codes(r), r["findings"]
 
 
+def test_savings_no_cost_emi_and_free_rows_are_not_charges(ctx, fresh, site):
+    """Tenth review: "FREE <small>You save ₹40</small>" is no delivery fee;
+    "Free gift wrap (₹50 cashback)" and "Save ₹100 with complimentary
+    warranty" are not paid extras; a pre-selected "No-Cost EMI" radio is a
+    way to pay, not the shop declining for you."""
+    fresh.goto(f"{site}/shop/r10-product.html")
+    results_for(ctx, "r10-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/r10-checkout.html")
+    r = results_for(ctx, "r10-checkout.html", want=lambda r: r.get("total"))
+    assert r["total"]["value"] == "₹899", r.get("total")
+    assert "DP-02" not in codes(r) and "DP-08" not in codes(r) and "DP-12" not in codes(r), r["findings"]
+
+
 def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):
     fresh.goto(f"{site}/shop/multi-product.html")
     results_for(ctx, "multi-product.html", want=lambda r: r.get("page") == "product")

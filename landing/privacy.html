@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy — Ulterior by The Odyssey</title>
 <meta name="description" content="What the Ulterior browser extension and website read, store and send. Short version: the extension sends nothing anywhere.">
-<link rel="stylesheet" href="/landing/landing.css?v=20261004">
+<link rel="stylesheet" href="/landing/landing.css?v=20261128">
 </head>
 <body>
 
@@ -62,7 +62,10 @@
       product identifier such as <code>amazon.in:B0XXXXXXXX</code>, the price, the date, any
       &ldquo;only N left&rdquo; number the page showed, and a scrambled fingerprint of the product name
       (each word turned into a short code) so the same product can be recognised on another shop for price
-      comparison. No product name, no page address, nothing about you. Stored only on your device
+      comparison. On shops without a known product-id format the identifier is the page's path, plus a
+      product-id parameter if the shop puts one in the address (for example
+      <code>shop.example:/index.php?product_id=42</code>); the rest of the address &mdash; other query
+      parameters, tracking codes &mdash; is never kept. No product name, nothing about you. Stored only on your device
       (<code>storage.local</code>), limited to 400 products and 180 days. Turn it off or clear it from the
       extension's popup.</li>
     <li><strong>Your watchlist</strong> &mdash; products you chose to watch: the product's name and link as you
@@ -148,6 +151,6 @@
   </div>
 </footer>
 
-<script src="/landing/landing.js?v=20261004" defer></script>
+<script src="/landing/landing.js?v=20261128" defer></script>
 </body>
 </html>

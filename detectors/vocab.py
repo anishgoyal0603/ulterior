@@ -89,7 +89,10 @@ PAID_ADDON_RE = re.compile(
 # be selected, so a default there is not basket sneaking. It only is when the
 # group offers an explicit "no" and the shop selected the paid option instead.
 DECLINE_CHOICE_RE = re.compile(
-    r"\b(no|don'?t|do not|skip|without|not\s+(now|required|needed)|i'?ll\s+take|none|free)\b", re.IGNORECASE)
+    # "no", but not the "No" of "No-Cost EMI" / "No extra charge": those are
+    # payment options, not a refusal of the add-on.
+    r"\b(no(?!\s*-?\s*(?:cost|extra|hidden|fee|charge|interest))|don'?t|do not|skip|without|not\s+(now|required|needed)|"
+    r"i'?ll\s+take|none|free)\b", re.IGNORECASE)
 
 
 def is_recurring_label(text: str) -> bool:

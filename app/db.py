@@ -42,6 +42,24 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def init_db():
+    # On PostgreSQL several processes start together (the API and every
+    # worker) and all run this. Concurrent CREATE TABLE / ADD COLUMN race and
+    # fail with "duplicate" errors, so they take turns: a session advisory
+    # lock held on one connection for the whole of the schema work.
+    if engine.dialect.name == "postgresql":
+        from sqlalchemy import text
+        with engine.connect() as lock_conn:
+            lock_conn.execute(text("SELECT pg_advisory_lock(7271004)"))
+            try:
+                _init_schema()
+            finally:
+                lock_conn.execute(text("SELECT pg_advisory_unlock(7271004)"))
+                lock_conn.commit()
+    else:
+        _init_schema()
+
+
+def _init_schema():
     Base.metadata.create_all(bind=engine)
     _add_missing_columns()
     _add_missing_indexes()

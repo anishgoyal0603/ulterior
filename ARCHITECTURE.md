@@ -32,9 +32,11 @@ POST /audits {"target_urls": [...]}  or  {"adapter_name": "..."}
         ├─ app/ssrf_guard.py ... scheme, credentials-in-URL, DNS resolution,
         │                        and every resolved IP checked against private
         │                        ranges (defeats DNS rebinding)
-        └─ app/tasks.py ........ job row created, then handed to a ThreadPoolExecutor
-                                 (in-process on purpose: no Redis, no worker
-                                 process, nothing extra to deploy or explain)
+        └─ app/tasks.py ........ job row created; a worker claims it from the
+                                 database (heartbeat, recovery, attempt fencing).
+                                 In-process workers locally, separate worker
+                                 containers in production. No Redis or Celery:
+                                 the database is the queue.
                     │
                     ▼
         capture/funnel_walker.py — real Chromium via Playwright
@@ -187,11 +189,12 @@ removes the entire class of failure, and a content-type-driven CSP keeps the
 strict `default-src 'none'` policy on every JSON response while allowing the
 dashboard's own scripts.
 
-**The extension** runs the page-decidable rules client-side while shopping:
-DP-01, DP-02, DP-03, DP-08, DP-11, DP-12. DP-04, DP-05 and DP-10 are
-deliberately absent — they are properties of a multi-step journey, and a
-content script guessing at them from one page would be reporting something it
-cannot see.
+**The extension** checks all thirteen patterns client-side while shopping
+(DP-01 to DP-13), each at its own evidence tier, and no stronger than what one
+browser on one visit can see: DP-04 from a mandatory consent box or a pop-up
+with no way out on the page, DP-05 from a recurring price without a visible
+cancel route, DP-10 only from a pop-up the shopper closed that came back
+(`content.js`), and drip pricing across pages from `journey.js`.
 
 ---
 

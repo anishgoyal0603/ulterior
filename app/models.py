@@ -108,6 +108,14 @@ class PriceObservation(Base):
     the median of each day's reports, so one bad report cannot move it.
     """
     __tablename__ = "price_observations"
+    # The queries filter on both columns: one product over a window
+    # (/prices/history, /prices/latest) and one day across products
+    # (/prices/drops). Single-column indexes made the database pick one and
+    # scan the other.
+    __table_args__ = (
+        Index("ix_price_obs_day_key", "observed_on", "product_key"),
+        Index("ix_price_obs_key_day", "product_key", "observed_on"),
+    )
 
     id = Column(Integer, primary_key=True)
     product_key = Column(String(230), index=True)

@@ -616,21 +616,24 @@ def price_latest(payload: schemas.PriceLatestIn, db: Session = Depends(get_db)):
     """Today's (or the most recent of the last three days') median price for
     each product -- what the extension's six-hourly watchlist check asks."""
     from . import community
+    from sqlalchemy import func
+    PO = models.PriceObservation
     keys = [k for k in dict.fromkeys(payload.keys) if community.site_of_key(k)]
     out = {}
     if keys:
-        rows = (db.query(models.PriceObservation.product_key, models.PriceObservation.observed_on,
-                         models.PriceObservation.price)
-                .filter(models.PriceObservation.product_key.in_(keys),
-                        models.PriceObservation.observed_on >= community.window_start(3))
-                .order_by(models.PriceObservation.observed_on.desc())
-                .limit(50000).all())
-        per = {}
-        for k, d, p in rows:
-            per.setdefault(k, []).append((d, p))
-        for k, rs in per.items():
-            last = community.daily_medians(rs)[-1]
-            out[k] = last
+        # Bounded PER PRODUCT. One global 50,000-row cap meant a single very
+        # busy product could use the whole budget and every other watched
+        # product came back with no price. First each product's latest day
+        # (one row per product), then that day's reports, capped per product.
+        latest = (db.query(PO.product_key, func.max(PO.observed_on))
+                  .filter(PO.product_key.in_(keys), PO.observed_on >= community.window_start(3))
+                  .group_by(PO.product_key).all())
+        for k, day in latest:
+            prices = [p for (p,) in (db.query(PO.price)
+                                     .filter(PO.product_key == k, PO.observed_on == day)
+                                     .order_by(PO.id.desc()).limit(2000).all())]
+            if prices:
+                out[k] = community.daily_medians([(day, p) for p in prices])[-1]
     return {"prices": out}
 
 
@@ -648,9 +651,27 @@ def price_drops(payload: schemas.PriceDropsIn, db: Session = Depends(get_db)):
         hit = _drops_cache.get(payload.days)
         if hit and _time.monotonic() - hit[0] < 60:
             return {"drops": hit[1][:payload.limit]}
+        compute_lock = _drops_compute_locks.setdefault(payload.days, threading.Lock())
+    # One computation per window at a time. When the cache expired, every
+    # request that arrived in the same moment used to run the full
+    # aggregation itself (a stampede); now they wait for the first and read
+    # its result.
+    with compute_lock:
+        with _drops_lock:
+            hit = _drops_cache.get(payload.days)
+            if hit and _time.monotonic() - hit[0] < 60:
+                return {"drops": hit[1][:payload.limit]}
+        drops = _compute_drops(db, payload.days)
+        with _drops_lock:
+            _drops_cache[payload.days] = (_time.monotonic(), drops[:50])
+    return {"drops": drops[:payload.limit]}
+
+
+def _compute_drops(db, days: int) -> list:
+    from . import community
     from sqlalchemy import func
     PO = models.PriceObservation
-    since = community.window_start(payload.days)
+    since = community.window_start(days)
     # Step 1, in SQL: how many reports each product has on each day. This is
     # one small row per (product, day) however many reports there are, so no
     # row cap is needed and no product loses its older days -- which is what
@@ -696,13 +717,12 @@ def price_drops(payload: schemas.PriceDropsIn, db: Session = Depends(get_db)):
             drops.append({"key": k, "from": a, "to": b, "pct": round((a - b) / a * 100, 1),
                           "reports": total, "since": first.isoformat()})
     drops.sort(key=lambda x: -x["pct"])
-    with _drops_lock:
-        _drops_cache[payload.days] = (_time.monotonic(), drops[:50])
-    return {"drops": drops[:payload.limit]}
+    return drops
 
 
 _drops_cache: dict = {}
 _drops_lock = threading.Lock()
+_drops_compute_locks: dict = {}
 
 
 @app.get("/coverage")

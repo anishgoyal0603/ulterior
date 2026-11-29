@@ -179,4 +179,5 @@ def run_layer2(trace: FunnelTrace) -> List[Violation]:
     violations = []
     violations += detect_interface_interference(trace)
     violations += detect_disguised_ad_disclosure(trace)
-    return violations
+    from .dedupe import dedupe_across_steps
+    return dedupe_across_steps(violations)

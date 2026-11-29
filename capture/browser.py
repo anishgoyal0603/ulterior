@@ -66,7 +66,7 @@ NO_WEBRTC_SCRIPT = """
 DEFAULT_VIEWPORT = {"width": 1280, "height": 900}
 
 
-def launch_browser(playwright, headless: bool = True):
+def launch_browser(playwright, headless: bool = True, trust_own_server: bool = False):
     """Chromium with the audit's safety flags, routed through the egress
     proxy (capture/egress_proxy.py) so every connection is made to an
     address that was checked at connect time. Use this, never chromium.launch()."""
@@ -74,7 +74,7 @@ def launch_browser(playwright, headless: bool = True):
     kwargs = {"headless": headless, "args": list(SAFE_CHROMIUM_ARGS)}
     if config.EGRESS_PROXY:
         from .egress_proxy import shared_proxy
-        kwargs["proxy"] = {"server": f"http://127.0.0.1:{shared_proxy().port}"}
+        kwargs["proxy"] = {"server": f"http://127.0.0.1:{shared_proxy(trust_own_server).port}"}
     return playwright.chromium.launch(**kwargs)
 
 

@@ -316,7 +316,9 @@ def test_screenshots_are_written_per_job():
     screenshots, and deleting job 2 removed the file job 1 pointed at."""
     src = (Path(__file__).parent.parent / "app" / "tasks.py").read_text(encoding="utf-8")
     assert 'f"job_{job_id}"' in src, "evidence directory is not scoped to the job"
-    assert "screenshot_dir=evidence_dir" in src
+    # Each attempt writes into its own work folder, promoted to job_<id> only
+    # by the attempt that owns the job (round 10).
+    assert "screenshot_dir=work_dir" in src and "_promote(work_dir" in src
 
 
 def test_discovery_notes_are_redacted_before_storage():
@@ -334,7 +336,7 @@ def test_a_failed_job_rolls_back_before_recording_the_failure():
     src = (Path(__file__).parent.parent / "app" / "tasks.py").read_text(encoding="utf-8")
     failure_block = src.split("except Exception as e:")[1]
     assert "db.rollback()" in failure_block
-    assert failure_block.index("db.rollback()") < failure_block.index('job.status = "failed"')
+    assert failure_block.index("db.rollback()") < failure_block.index('status="failed", completed_at')
 
 
 def test_a_genuine_countdown_that_really_counts_down_is_not_reported():

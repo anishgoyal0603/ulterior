@@ -72,6 +72,11 @@ LAWFUL_CONSENT_CONTEXT = [
     r"\bdeliver(y|ies)\b.*\bpartners?\b", r"\bpartners?\b.*\bdeliver(y|ies)\b",
     r"\bcourier\b", r"\bshipment\b", r"\bfulfil(l)?ment\b",
     r"\brequired by law\b", r"\bgrievance\b",
+    # The partners who carry out THIS transaction, without a privacy-policy
+    # mention: "share my details with payment partners to process this
+    # order", "airline partners to issue my ticket".
+    r"\b(payment|banking|bank|airline|hotel|booking|travel|insurance|logistics|lending|emi)\s+partners?\b"
+    r"[^.]{0,60}?\b(process|issue|complete|confirm|fulfil+|deliver|book|verify|settle)\w*\b",
 ]
 
 # Consent that is plainly for SELLING TO the shopper. Bundling one of these
@@ -428,6 +433,13 @@ COMMITMENT_CTA = [
 # started" on a sign-up form). They only count as a paid commitment when the
 # page itself talks about a plan, membership, trial or recurring price.
 _WEAK_COMMITMENT_CTA = [r"\bget started\b", r"\bjoin now\b", r"\bupgrade\b"]
+# "Get Pro" / "Get Premium" stay commitment CTAs -- a streaming plan that
+# never says "monthly" is exactly the trap DP-05 looks for -- unless the
+# offer itself says it is paid once: "PhotoEditor Pro ₹999 one-time" is a
+# licence, not a subscription.
+_GET_TIER_CTA = re.compile(r"\bget (premium|plus|pro)\b", re.IGNORECASE)
+_ONE_TIME_OFFER = re.compile(r"\b(one[\s-]?time(\s+(payment|purchase|price|fee))?|lifetime|perpetual|pay\s+once|"
+                             r"single\s+payment|no\s+subscription|own\s+it\s+forever)\b", re.IGNORECASE)
 # A paid plan's words. Not bare "plan" or "premium": "Protection Plan" and
 # "Premium Phone Case" are products, and turned "Upgrade" / "Join now" into a
 # subscription offer.
@@ -455,7 +467,20 @@ def _text_near_button(state, button, chars: int = 400, occurrence: int = 0, tota
         offsets.append(pos)
         pos += len(ln) + 1
     low = label.lower()
-    exact = [offsets[k] + lines[k].lower().find(low) for k, ln in enumerate(lines) if ln.strip().lower() == low]
+    exact_lines = [k for k, ln in enumerate(lines) if ln.strip().lower() == low]
+    # A heading that IS the label sits a line or two above its own button
+    # ("<h4>Subscribe</h4> <p>Get our newsletter…</p> <button>Subscribe"). Drop
+    # such headings wherever they are -- between two plans' buttons too --
+    # before pairing buttons with lines; aligning from the end only handled a
+    # heading above the first button.
+    k = 0
+    while len(exact_lines) > total and k < len(exact_lines) - 1:
+        if (exact_lines[k + 1] - exact_lines[k] <= 3
+                and offsets[exact_lines[k + 1]] - offsets[exact_lines[k]] <= 240):
+            del exact_lines[k]
+        else:
+            k += 1
+    exact = [offsets[k] + lines[k].lower().find(low) for k in exact_lines]
     if exact:
         # The n-th button with this text is the n-th line that is that text:
         # a paid plan's "Subscribe" above a footer newsletter "Subscribe" is
@@ -535,6 +560,8 @@ def _first_commitment_state(trace: FunnelTrace):
             if _RECURRING_PRICE_RE.search(near):
                 return state, index
             if _matches_any(near, NON_COMMITMENT_SUBSCRIBE):
+                continue
+            if _GET_TIER_CTA.search(button.text or "") and _ONE_TIME_OFFER.search(near):
                 continue
             # A plan must be talked about NEAR this button: a "Prime
             # Membership ₹149/month" banner elsewhere does not make an
@@ -809,4 +836,5 @@ def run_layer1_flow(trace: FunnelTrace) -> List[Violation]:
     violations += detect_nagging(trace)
     violations += detect_saas_billing(trace)
     violations += detect_rogue_malware_framing(trace)
-    return violations
+    from .dedupe import dedupe_across_steps
+    return dedupe_across_steps(violations)

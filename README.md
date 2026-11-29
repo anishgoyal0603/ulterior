@@ -263,11 +263,11 @@ same diligence the anti-bot limitation above already requires, just now
 also a hosting-platform compliance question, not only a technical one.
 
 **What's tested with real tools vs. documented as the production path:**
-this repo runs on SQLite + an in-process thread pool because that's what
-I could actually verify end-to-end without extra infrastructure. Postgres
-+ Celery + Redis (see `docker-compose.yml`) is the documented horizontal-
-scaling upgrade — `app/tasks.py`'s `submit_audit_job()` interface is
-written so that swap touches one file, not the whole codebase.
+local development runs on SQLite with in-process audit workers. Production
+(`docker-compose.yml`) is PostgreSQL plus separate worker containers: the
+database itself is the job queue (`app/tasks.py` claims, heartbeats and
+recovers jobs), so there is no Celery or Redis to run. Scale with
+`docker compose up -d --scale worker=3`.
 
 ## Privacy / personal data
 
@@ -322,11 +322,12 @@ session the crawler runs under, not to a registered user of this app.
 ### Checklist items that do not apply, and why
 
 Rather than invent findings: **passwords, cookies, and localStorage PII do
-not exist in this project.** There is no auth layer, so there is nothing to
-hash (bcrypt/argon2/scrypt is moot), no cookie to set `httpOnly`/`secure`/
-`sameSite` on, and no user record to filter out of a response. If you add
-authentication later, all of those become live requirements — re-audit at
-that point.
+not exist in this project.** Access is by API key (`app/auth.py`: per-organisation
+keys, separate admin keys, sent as `X-API-Key` or `Authorization: Bearer`);
+there are no user passwords to hash, no session cookie to set
+`httpOnly`/`secure`/`sameSite` on, and the extension never stores the key in
+browser storage. If you add password logins or cookies later, those become
+live requirements — re-audit at that point.
 
 ### ⚠️ Operational guidance — the control that matters most
 
@@ -358,7 +359,6 @@ environment variables:
 |---|---|---|
 | `DATABASE_URL` | `app/db.py` | **No** — server-side only, contains a password |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | `docker-compose.yml` | **No** — server-side only |
-| `REDIS_URL` | production Celery path | **No** — server-side only |
 | `ANTHROPIC_API_KEY` | `detectors/layer3_language.py` | **No** — server-side only, never reaches a browser |
 | `CORS_ALLOW_ORIGINS` | `app/main.py` | Not a secret, but must not be `*` in production |
 
@@ -369,8 +369,9 @@ gitignored.
 construction.** The dashboard (`dashboard/index.html`) is plain HTML/JS with
 no build step, no bundler, and no environment-variable injection — there is
 no `NEXT_PUBLIC_` / `REACT_APP_` mechanism that could leak a key into the
-browser. The browser extension reads no credentials at all; it runs the
-Layer 1 rules entirely client-side and calls no authenticated API. If you
+browser. The browser extension runs its rules client-side; its only network calls
+are opt-in ones to the Ulterior server (community prices, reporting a finding),
+and an API key typed into it is held in memory for that request, never saved. If you
 later add a React/Next.js frontend, re-audit this: any variable prefixed
 `NEXT_PUBLIC_` or `REACT_APP_` is shipped to the browser in plaintext.
 
@@ -406,7 +407,8 @@ password, so no rotation is needed — but do not reuse that string as one.
   credential and confirming it did not appear in the API response.
 - **CORS is no longer a wildcard.** Defaults to localhost; set
   `CORS_ALLOW_ORIGINS` for a real deployment. Methods narrowed to
-  `GET`/`POST`, headers to `Content-Type`.
+  `GET`/`POST`/`DELETE`, headers to `Content-Type`, `X-API-Key`,
+  `Authorization`, `Idempotency-Key` and `X-Correlation-ID`.
 - **Captured evidence is gitignored.** Screenshots and HAR files from
   audited sites can contain session data — `.gitignore` excludes
   `*.har` and the evidence directories.
@@ -606,8 +608,9 @@ app/                     FastAPI backend, async job execution, SQLite persistenc
 report/generator.py      PDF audit report (CCPA format, Unicode-safe for ₹)
 dashboard/index.html    Live dashboard, run audits from the browser
 extension/               Manifest V3 browser extension (client-side Layer 1)
-tests/test_pipeline_e2e.py   9 tests, real browser, real fixtures, no mocking
-docker-compose.yml       Documented Postgres + Celery + Redis production path
+tests/                   Full suite (see RUNNING.md for current counts); test_pipeline_e2e.py
+                         drives a real browser over real fixtures, no mocking
+docker-compose.yml       Postgres + API + separate audit workers (Postgres is the queue)
 ```
 
 ## Pitch talking points

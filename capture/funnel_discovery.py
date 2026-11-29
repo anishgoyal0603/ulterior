@@ -55,6 +55,15 @@ NEVER_CLICK = [
     r"\bdonate\b", r"\bpre-?order\b", r"\bbid\b",
     r"\bdelete\b", r"\bremove\b", r"\bcancel my\b",
     r"\bsign (in|up)\b", r"\blog ?in\b", r"\bregister\b",   # never touch credentials
+    # Buttons that commit a purchase or booking under other names. "Continue
+    # to Purchase" and "Proceed to Book" matched the checkout stage's
+    # "continue"/"proceed" and none of the phrases above.
+    r"\bpurchase\b", r"\bsubmit (the |your )?order\b", r"\border now\b", r"\bbook now\b",
+    r"\b(confirm|complete|finali[sz]e) (the |your |my )?(booking|reservation|payment)\b",
+    r"\bproceed to (book|booking|confirm|payment)\b", r"\bcontinue (to |&|and )?(order|book|booking|payment)\b",
+    r"\bpay\s?now\b", r"\bpaynow\b", r"\b1-?click\b", r"\bone-?click\b", r"\bcheckout with\b",
+    r"\breserve\b", r"\bget tickets\b", r"\bclaim (offer|now)\b",
+    r"भुगतान", r"ऑर्डर\s*(करें|दें|प्लेस)", r"बुक\s*करें", r"खरीदें",
 ]
 
 # Controls that open the cart itself. On most shops "Add to Cart" leaves you
@@ -239,6 +248,13 @@ def walk_discovered_funnel(start_url: str, screenshot_dir: str = DEFAULT_EVIDENC
     from urllib.parse import urlsplit
     # Host only: never a query string or a local file path.
     trace = FunnelTrace(site_name=site_name or urlsplit(start_url).hostname or "local page")
+
+    # Stopped before it started: no browser, no request to the site.
+    if should_stop is not None and should_stop():
+        trace.cancelled = True
+        log.notes.append("Stopped before the first page was opened.")
+        trace.discovery = log.as_dict()
+        return trace
 
     with playwright_session() as p:
         browser = launch_browser(p, headless=headless)

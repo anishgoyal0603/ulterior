@@ -17,6 +17,7 @@ need it.
 import sys
 from .state_extractor import extract_page_state
 from .browser import launch_browser, new_guarded_page, playwright_session
+from .page_ready import wait_until_rendered
 from app.privacy import redact
 
 
@@ -26,14 +27,26 @@ def inspect(url: str, headless: bool = True):
         # Closed on EVERY path: a goto, click or screenshot that throws
         # used to skip the close at the end.
         try:
-            page, _guard = new_guarded_page(browser)
+            page, guard = new_guarded_page(browser)
             page.goto(url, timeout=20000)
-            page.wait_for_timeout(500)
+            # The same readiness wait the audits use: a fixed 500 ms read
+            # client-rendered shops before their price existed, so this
+            # report said "no price" about pages an audit would read fine.
+            wait_until_rendered(page)
             state = extract_page_state(page, step_name="inspect")
+            blocked = list(guard.blocked)
         finally:
             browser.close()
 
     print(f"\n=== Inspection report for {url} ===\n")
+    if blocked:
+        # Requests the navigation guard refused (private addresses, other
+        # schemes). A page that looks empty here may simply have had its
+        # content blocked, which an operator needs to know.
+        print(f"Requests blocked by the navigation guard: {len(blocked)}")
+        for note in blocked[:20]:
+            print(f"  - {redact(note)}")
+        print()
     print(f"Price detected: {state.price} (source: {state.price_source})")
     if state.price_source == "not_found":
         print("  -> No schema.org Product/Offer markup or [data-price] found.")

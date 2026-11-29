@@ -117,7 +117,8 @@ def test_client_address_is_read_from_the_right_of_x_forwarded_for(monkeypatch):
     from app.middleware import _client_ip
     monkeypatch.setattr(config, "TRUST_PROXY_HEADERS", True)
     monkeypatch.setattr(config, "TRUSTED_PROXY_HOPS", 1)
-    req = SimpleNamespace(headers={"x-forwarded-for": "1.2.3.4, 9.9.9.9"}, client=SimpleNamespace(host="10.0.0.1"))
+    from starlette.datastructures import Headers
+    req = SimpleNamespace(headers=Headers({"x-forwarded-for": "1.2.3.4, 9.9.9.9"}), client=SimpleNamespace(host="10.0.0.1"))
     assert _client_ip(req) == "9.9.9.9", "the leftmost entry is whatever the client typed"
     monkeypatch.setattr(config, "TRUSTED_PROXY_HOPS", 2)
     assert _client_ip(req) == "1.2.3.4"
@@ -313,7 +314,7 @@ def test_dns_rebinding_after_the_check_is_refused_by_the_browser_path(monkeypatc
     srv, port = _origin_server()
     proxy = egress_proxy.EgressProxy(resolver=lambda h, p: ["127.0.0.1"], ip_allowed=lambda ip: False)
     proxy.start()
-    monkeypatch.setattr(egress_proxy, "_shared", proxy)
+    monkeypatch.setattr(egress_proxy, "_shared", {False: proxy, True: proxy})
     monkeypatch.setattr(config, "EGRESS_PROXY", True)
     monkeypatch.setattr(navigation_guard, "validate_target_url", lambda u: u)
     with playwright_session() as p:

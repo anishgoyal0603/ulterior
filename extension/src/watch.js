@@ -18,6 +18,26 @@
   const MAX = 100;
   const slot = (key) => "watch:" + key;
 
+  /** Change a product index (ph_index / watch_index) through the
+   *  background, which applies one change at a time. Two tabs updating the
+   *  index together used to read the same list and each write its own copy,
+   *  so one product dropped out of the index while its record stayed on disk
+   *  -- past "Clear price history" and past the size cap. */
+  async function updateIndex(name, add, remove, max) {
+    if (root.UlteriorIndexUpdate) return root.UlteriorIndexUpdate(name, add, remove, max);
+    try {
+      const r = await ext.runtime.sendMessage({ type: "INDEX_UPDATE", name, add, remove: remove || [], max });
+      if (r && Array.isArray(r.index)) return r;
+    } catch (e) { /* no background (tests): fall through */ }
+    const got = await ext.storage.local.get(name);
+    let index = (got[name] || []).filter((k) => k !== add && !(remove || []).includes(k));
+    if (add) index.push(add);
+    let evicted = [];
+    if (max && index.length > max) { evicted = index.slice(0, index.length - max); index = index.slice(-max); }
+    await ext.storage.local.set({ [name]: index });
+    return { index, evicted };
+  }
+
   async function get(key) {
     const r = await ext.storage.local.get(slot(key));
     return r[slot(key)] || null;
@@ -44,21 +64,15 @@
       startPrice: old ? old.startPrice : (item.price || null),
       alertedPrice: null,
     });
-    let idx = ((await ext.storage.local.get(INDEX))[INDEX] || []).filter((k) => k !== item.key);
-    idx.push(item.key);
-    if (idx.length > MAX) {
-      const drop = idx.slice(0, idx.length - MAX);
-      idx = idx.slice(-MAX);
-      await ext.storage.local.remove(drop.map(slot));
-    }
-    await ext.storage.local.set({ [slot(item.key)]: entry, [INDEX]: idx });
+    await ext.storage.local.set({ [slot(item.key)]: entry });
+    const { evicted } = await updateIndex(INDEX, item.key, [], MAX);
+    if (evicted.length) await ext.storage.local.remove(evicted.map(slot));
     return entry;
   }
 
   async function remove(key) {
-    const idx = ((await ext.storage.local.get(INDEX))[INDEX] || []).filter((k) => k !== key);
     await ext.storage.local.remove(slot(key));
-    await ext.storage.local.set({ [INDEX]: idx });
+    await updateIndex(INDEX, null, [key], 0);
   }
 
   /**

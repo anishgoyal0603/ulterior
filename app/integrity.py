@@ -163,9 +163,38 @@ def compare_findings(baseline: List[dict], current: List[dict]) -> dict:
         cur.setdefault(key(f), []).append(f)
     resolved, still, new = [], [], []
     for k in list(base) + [k for k in cur if k not in base]:
-        b, c = base.get(k, []), cur.get(k, [])
-        shared = min(len(b), len(c))
-        still += [row(f) for f in c[:shared]]
-        resolved += [row(f) for f in b[shared:]]
-        new += [row(f) for f in c[shared:]]
+        b, c = list(base.get(k, [])), list(cur.get(k, []))
+        # Matched by WHAT was found, then by count. With counts alone, fixing
+        # add-on A and adding add-on C on the same step read "still present:
+        # 2, resolved: 0, new: 0" -- the re-check hid both changes.
+        for f in list(c):
+            ident = _identity(f)
+            match = next((g for g in b if ident is not None and _identity(g) == ident), None)
+            if match is not None:
+                b.remove(match)
+                c.remove(f)
+                still.append(row(f))
+        # Whatever has no identity on either side is paired by count, as
+        # before; anything with an identity that found no partner is a
+        # real change.
+        b_anon = [g for g in b if _identity(g) is None]
+        c_anon = [f for f in c if _identity(f) is None]
+        shared = min(len(b_anon), len(c_anon))
+        still += [row(f) for f in c_anon[:shared]]
+        resolved += [row(f) for f in b_anon[shared:]] + [row(g) for g in b if _identity(g) is not None]
+        new += [row(f) for f in c_anon[shared:]] + [row(f) for f in c if _identity(f) is not None]
     return {"resolved": resolved, "still_present": still, "new": new}
+
+
+# The evidence fields that name the element a finding is about.
+_IDENTITY_FIELDS = ("checkbox_id", "control_id", "label_text", "quoted_text", "disclosure_text",
+                    "accept_text", "decline_text", "modal_signature", "signature", "href",
+                    "undisclosed_line_items", "claimed_text", "button_text", "countdown_text")
+
+
+def _identity(f: dict):
+    ev = f.get("evidence") or {}
+    if not isinstance(ev, dict):
+        return None
+    parts = tuple((k, " ".join(str(ev[k]).lower().split())) for k in _IDENTITY_FIELDS if ev.get(k))
+    return parts or None

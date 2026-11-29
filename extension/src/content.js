@@ -118,7 +118,10 @@
       if (!prev) continue;
       const gap = (now - prev.at) / 1000;
       const expected = prev.sec - gap;
-      if (gap >= 5 && cur.sec > expected + 5) {
+      // Only within half an hour, and only while the earlier deadline has
+      // not passed: a timer seen yesterday that ran out and a new daily sale
+      // that began since is a new deadline, not a reset.
+      if (gap >= 5 && gap <= 1800 && expected > 0 && cur.sec > expected + 5) {
         const tm = (ms) => new Date(ms).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
         findings.push({
           code: "DP-01", tier: "corroborated",

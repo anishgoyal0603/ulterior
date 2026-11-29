@@ -349,6 +349,7 @@
     if (!pr || !(t > 0)) return;
     await globalThis.UlteriorWatch.add({ key: pr.key, title: pr.title, url: pr.url, price: pr.current, target: t });
     pr.target = t;
+    saveCurrent();
     renderPrice(current);
   });
   $("unwatch").addEventListener("click", async () => {
@@ -356,8 +357,16 @@
     if (!pr) return;
     await globalThis.UlteriorWatch.remove(pr.key);
     pr.target = null;
+    saveCurrent();
     renderPrice(current);
   });
+  // The tab's stored results carry the watch target too: without this the
+  // popup, opened again on the same page, offered "Watch" for a product
+  // already being watched.
+  function saveCurrent() {
+    if (tabId === null || !current) return;
+    ext.storage.session.set({ ["tab:" + tabId]: current }).catch(() => {});
+  }
   $("open-watchlist").addEventListener("click", () => {
     ext.tabs.create({ url: ext.runtime.getURL("watchlist.html") });
   });

@@ -213,7 +213,12 @@ async function loadAdapters() {
  */
 let runningJobId = null;
 let stopRequested = false;
+// Bumped whenever a run ends or the key changes. A response that arrives for
+// an older generation is dropped: switching keys while "Starting…" was
+// waiting on POST /audits used to resume polling that job under the NEW key.
+let runGeneration = 0;
 function endAuditRun() {
+  runGeneration += 1;
   clearTimeout(pollTimer);
   pollTimer = null;
   runningJobId = null;
@@ -235,6 +240,7 @@ async function startAudit(payload, btn) {
   // Whatever was running is over: stop its timer and give its button back
   // before this run takes over.
   endAuditRun();
+  const gen = runGeneration;
   btn.disabled = true;
   const status = document.getElementById("run-status");
   status.classList.remove("is-error");
@@ -252,6 +258,7 @@ async function startAudit(payload, btn) {
       }, payload))
     });
   } catch (err) {
+    if (gen !== runGeneration) return;          // the key changed meanwhile
     endAuditRun();
     if (err instanceof AuthError) {
       askForKey();
@@ -265,6 +272,7 @@ async function startAudit(payload, btn) {
     return;
   }
 
+  if (gen !== runGeneration) return;            // ended or replaced while starting
   // A rejected URL comes back as a 400 with a readable reason from the SSRF
   // guard ("resolves to a private address", "credentials in URL"). Show it
   // rather than spinning forever on a job that was never created.
@@ -307,8 +315,10 @@ async function startAudit(payload, btn) {
     let j;
     try {
       j = await authFetch(`/audits/${job.id}`);
+      if (gen !== runGeneration) return;        // a stale reply for an ended run
       consecutiveFailures = 0;
     } catch (err) {
+      if (gen !== runGeneration) return;
       consecutiveFailures += 1;
       if (consecutiveFailures >= 3) {
         endAuditRun();
@@ -772,7 +782,24 @@ function svgEl(name, attrs) {
  * chart can be redrawn after an audit without a second round trip. */
 let TIER_BY_CODE = {};
 
+// The fills are read from CSS tokens and the width from the element when the
+// chart is drawn, so a theme switch (light <-> dark) or a resize left it in
+// the old colours and at the old width. Keep the data and redraw on both.
+let lastChartData = [];
+let chartRedrawTimer = null;
+function redrawChartSoon() {
+  clearTimeout(chartRedrawTimer);
+  chartRedrawTimer = setTimeout(() => renderPatternChart(lastChartData), 150);
+}
+window.addEventListener("resize", redrawChartSoon);
+if (window.matchMedia) {
+  const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+  if (scheme.addEventListener) scheme.addEventListener("change", redrawChartSoon);
+  else if (scheme.addListener) scheme.addListener(redrawChartSoon);
+}
+
 function renderPatternChart(byPattern) {
+  lastChartData = byPattern || [];
   const svg = document.getElementById("patternChart");
   const legend = document.getElementById("chart-legend");
   svg.replaceChildren();

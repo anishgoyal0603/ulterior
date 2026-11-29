@@ -49,13 +49,46 @@ function allowedKey(key, sender) {
   });
 }
 
+// ------------------------------------------------- product indexes
+// The price-history and watchlist indexes are changed HERE, one change at a
+// time (see updateIndex in src/history.js and src/watch.js).
+const INDEX_NAMES = ["ph_index", "watch_index"];
+let indexChain = Promise.resolve();
+function updateIndexSerially(name, add, remove, max) {
+  const run = async () => {
+    const got = await ext.storage.local.get(name);
+    let index = (got[name] || []).filter((k) => k !== add && !(remove || []).includes(k));
+    if (add) index.push(add);
+    let evicted = [];
+    if (max && index.length > max) { evicted = index.slice(0, index.length - max); index = index.slice(-max); }
+    await ext.storage.local.set({ [name]: index });
+    return { index, evicted };
+  };
+  const p = indexChain.then(run, run);
+  indexChain = p.catch(() => {});
+  return p;
+}
+globalThis.UlteriorIndexUpdate = updateIndexSerially;
+
 ext.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg || typeof msg !== "object") return false;
+
+  if (msg.type === "INDEX_UPDATE" && INDEX_NAMES.includes(msg.name)) {
+    const add = typeof msg.add === "string" ? msg.add.slice(0, 300) : null;
+    const remove = Array.isArray(msg.remove) ? msg.remove.filter((k) => typeof k === "string").slice(0, 50) : [];
+    const max = Number.isInteger(msg.max) && msg.max > 0 && msg.max <= 1000 ? msg.max : 0;
+    updateIndexSerially(msg.name, add, remove, max).then(reply, () => reply(null));
+    return true;
+  }
 
   if (msg.type === "RESULTS" && sender.tab && msg.results) {
     const tabId = sender.tab.id;
     const findings = Array.isArray(msg.results.findings) ? msg.results.findings : [];
-    ext.storage.session.set({ ["tab:" + tabId]: msg.results }).catch(() => {});
+    // Record which page these results describe. Without it, results from a
+    // tab that was open before the extension loaded (no navigation seen yet)
+    // were cleared by the first "#specs" jump as if it were a new page.
+    ext.storage.session.set({ ["tab:" + tabId]: msg.results,
+                              ["page:" + tabId]: pageOf(sender.tab.url || sender.url || "") }).catch(() => {});
     badgeFor(tabId, findings);
     return false;
   }
@@ -272,6 +305,19 @@ const AUTO_RUN = (ext.runtime.getManifest().content_scripts || [])
   .flatMap((cs) => cs.matches || []).map(matchPatternToRegExp).filter(Boolean);
 function autoRuns(url) { return AUTO_RUN.some((re) => re.test(url)); }
 
+// The page a tab is on: origin + path, plus the query parameters that name
+// a product on query-routed shops ("/product?id=123" -> "/product?id=456" is
+// a different product, not the same page tidied up). Tracking and sorting
+// parameters are left out, so a replaceState that adds utm_* stays the same
+// page.
+function pageOf(url) {
+  try {
+    const u = new URL(url);
+    const id = C.productIdParam(u);          // the same parameters productKey keeps
+    return u.origin + u.pathname + (id ? "?" + id : "");
+  } catch (e) { return ""; }       // about: pages
+}
+
 ext.tabs.onUpdated.addListener(async (tabId, info) => {
   if (!info.url) return;
   let site = "";
@@ -285,8 +331,7 @@ ext.tabs.onUpdated.addListener(async (tabId, info) => {
   // The page (origin + path) this tab was last on. A "#specs" jump or a
   // replaceState that only tidies the query string is the SAME page: its
   // results stay, even on a site scanned by hand.
-  let page = "";
-  try { const u = new URL(info.url); page = u.origin + u.pathname; } catch (e) { /* about: pages */ }
+  const page = pageOf(info.url);
   const pageKey = "page:" + tabId;
   const prevPage = ((await ext.storage.session.get(pageKey).catch(() => ({}))) || {})[pageKey];
   await ext.storage.session.set({ [pageKey]: page }).catch(() => {});

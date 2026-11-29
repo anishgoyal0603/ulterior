@@ -147,7 +147,9 @@ class EgressProxy:
                 url = urlsplit(target)
                 if url.scheme not in ("http",) or not url.hostname:
                     return await self._reply(writer, 400, "Absolute http URL required")
-                host, port = url.hostname, url.port or 80
+                host, port = url.hostname, (url.port if url.port is not None else 80)
+                if not 1 <= port <= 65535:
+                    return await self._reply(writer, 400, "Bad port")
                 path = (url.path or "/") + (f"?{url.query}" if url.query else "")
                 kept = [ln for ln in lines[1:] if ln and not ln.lower().startswith(
                     ("proxy-connection:", "proxy-authorization:", "connection:", "keep-alive:"))]
@@ -242,16 +244,22 @@ class EgressProxy:
             pass
 
 
-_shared: Optional[EgressProxy] = None
+_shared: dict = {}
 _shared_lock = threading.Lock()
 
 
-def shared_proxy() -> EgressProxy:
-    """One proxy per process, started on first use."""
-    global _shared
+def shared_proxy(trust_own_server: bool = False) -> EgressProxy:
+    """One proxy per process and kind, started on first use.
+
+    Only the hosted practice-store audits get the proxy that trusts this
+    server's own PUBLIC_BASE_URL. Every other audit gets one that trusts
+    nothing: if PUBLIC_BASE_URL resolved to a private address inside a
+    network (split-horizon DNS), a customer audit must not be able to reach
+    it through the exemption."""
     with _shared_lock:
-        if _shared is None:
-            proxy = EgressProxy()
+        proxy = _shared.get(trust_own_server)
+        if proxy is None:
+            proxy = EgressProxy(trusted_hostports=None if trust_own_server else set())
             proxy.start()
-            _shared = proxy
-        return _shared
+            _shared[trust_own_server] = proxy
+        return proxy
