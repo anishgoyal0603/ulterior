@@ -161,7 +161,9 @@
       // Only within half an hour, and only while the earlier deadline has
       // not passed: a timer seen yesterday that ran out and a new daily sale
       // that began since is a new deadline, not a reset.
-      if (gap >= 5 && gap <= 1800 && expected > 0 && cur.sec > expected + 5) {
+      // 3 s of slack for timer and load jitter. With 5, a reload exactly 5 s
+      // later read 596 against an expected 591 + 5 and missed the reset.
+      if (gap >= 5 && gap <= 1800 && expected > 0 && cur.sec > expected + 3) {
         const tm = (ms) => new Date(ms).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
         findings.push({
           code: "DP-01", tier: "corroborated",

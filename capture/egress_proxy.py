@@ -24,6 +24,7 @@ and in production loopback is refused there.
 Off switch: EGRESS_PROXY=off (for diagnosing a site that will not load).
 """
 import asyncio
+import re
 import ipaddress
 import logging
 import socket
@@ -144,8 +145,13 @@ class EgressProxy:
             if not version.startswith("HTTP/") or " " in version:
                 return await self._reply(writer, 400, "Bad request line")
             if method.upper() == "CONNECT":
-                host, _, port_s = target.rpartition(":")
-                port = int(port_s or 443)
+                # host:port, or [v6]:port. No colon, or a port that is not a
+                # number, is a 400 -- it used to raise and drop the socket.
+                m = re.fullmatch(r"\[([0-9A-Fa-f:.]+)\]:(\d{1,5})|([^\s:\[\]]+):(\d{1,5})", target or "")
+                if not m:
+                    return await self._reply(writer, 400, "Bad CONNECT target")
+                host = m.group(1) or m.group(3)
+                port = int(m.group(2) or m.group(4))
                 if not host or not 1 <= port <= 65535:
                     return await self._reply(writer, 400, "Bad CONNECT target")
                 rest = b""

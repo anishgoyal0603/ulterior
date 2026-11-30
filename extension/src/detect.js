@@ -227,6 +227,9 @@
   // A benefit cap is not a price: "Complimentary travel insurance (cover up
   // to ₹5,00,000)", "Free screen protection up to ₹10,000".
   const BENEFIT_CAP_RE = /(?:\bcover(?:age)?\s*(?:of|up\s*to|upto|worth|for)?|\bsum\s+insured\s*(?:of)?|\binsured\s+(?:for|up\s*to|upto)|\bup\s*to|\bupto)\s*(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?/gi;
+  // A tax note inside the value cell, with no brackets: "₹457 <small>incl.
+  // ₹82 GST</small>" -- the ₹82 is part of the ₹457, not the row's amount.
+  const INCL_NOTE_RE = /\b(?:incl\.?|inclusive(?:\s+of)?|including|includes?)\s*(?:of\s+)?(?:all\s+)?(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?(?:\s*(?:gst|tax(?:es)?|vat|cess))?/gi;
   const SAVING_CLAUSE_RE = /\b(?:save|saving|savings|cash\s*back|discount|off)\s*(?:up\s*to\s*)?(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?|(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?\s*(?:cash\s*back|off|discount|saved)\b/gi;
 
   /** The element's text without any struck-through part (a <s>/<del> or a
@@ -262,14 +265,14 @@
     // ...nor a struck-through figure: <p>Delivery fee: <s>₹40</s> FREE</p>
     // is free, not ₹40.
     const own = C.parseAmounts(unstruckText(labelEl).replace(THRESHOLD_CLAUSE_RE, " ").replace(/\([^)]*\)/g, " ")
-      .replace(SAVING_CLAUSE_RE, " "));
+      .replace(SAVING_CLAUSE_RE, " ").replace(INCL_NOTE_RE, " "));
     if (own.length) return own[own.length - 1].value;
     let row = labelEl.parentElement;
     for (let i = 0; row && i < 3; i++, row = row.parentElement) {
       const t = textOf(row);
       if (t.length > 200) break;
       // ...nor a saving: "Delivery FREE <span>You save ₹40</span>" is free.
-      const unconditional = t.replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ");
+      const unconditional = t.replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ").replace(INCL_NOTE_RE, " ");
       const free = /\b(free|waived)\b/i.test(unconditional);
       // A value cell can hold a condition too: "FREE (on orders above ₹499)"
       // -- even with the amount in its own element ("above <b>₹499</b>"),
@@ -283,7 +286,8 @@
       // be in the row's unconditional text ("₹49 (Free above ₹499)" keeps
       // ₹49; "above <b>₹499</b>" alone keeps nothing).
       const nodes = amountNodes(row, 20).filter((a) => !a.struck && !labelEl.contains(a.el)
-        && C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " "))
+        && C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ")
+          .replace(INCL_NOTE_RE, " "))
           .some((x) => unconditional.includes(x.raw)));
       if (nodes.length) {
         if (free && nodes.every((a) => a.value <= 0)) return 0;
@@ -458,22 +462,25 @@
   }
 
   // --------------------------------------------------- pre-selected items
-  function labelTextFor(input) {
+  /** The words of a choice. With `unstruck`, without struck-through parts:
+   *  "Gift wrap: <s>₹49</s> FREE" is free, and its price is read that way. */
+  function labelTextFor(input, unstruck) {
+    const read = unstruck ? unstruckText : textOf;
     if (input.getAttribute && input.getAttribute("aria-label")) return C.normalizeQuotes(input.getAttribute("aria-label"));
     if (input.id) {
       try {
         const explicit = document.querySelector(`label[for="${CSS.escape(input.id)}"]`);
-        if (explicit) return textOf(explicit);
+        if (explicit) return read(explicit);
       } catch (e) { /* odd id, fall through */ }
     }
     const wrap = input.closest && input.closest("label");
-    if (wrap) return textOf(wrap);
+    if (wrap) return read(wrap);
     // A drawn checkbox (<div role=checkbox>) often has no text of its own;
     // its words are beside it, so fall through to the parent when empty.
-    if (input.getAttribute && input.getAttribute("role") && textOf(input)) return textOf(input);
+    if (input.getAttribute && input.getAttribute("role") && textOf(input)) return read(input);
     let p = input.parentElement;
     for (let i = 0; p && i < 2; i++, p = p.parentElement) {
-      const t = textOf(p);
+      const t = read(p);
       if (t) return t.length > 200 ? t.slice(0, 200) : t;
     }
     return "";
@@ -516,7 +523,8 @@
     return peers.some((p) => {
       if (p === input) return false;
       const t = labelTextFor(p);
-      return DECLINE_CHOICE_RE.test(t) && !C.parseAmounts(nonChargeStripped(t)).some((a) => a.value > 0);
+      return DECLINE_CHOICE_RE.test(t)
+        && !C.parseAmounts(nonChargeStripped(labelTextFor(p, true))).some((a) => a.value > 0);
     });
   }
 
@@ -530,7 +538,8 @@
       if (!label) return;
       // "worth ₹99" is the value of something given free, not its price.
       // ...nor is an order threshold ("Free Gift Wrap on orders above ₹499").
-      const priced = nonChargeStripped(label);
+      // ...nor a struck-through figure ("Gift wrap: <s>₹49</s> FREE").
+      const priced = nonChargeStripped(labelTextFor(el, true));
       const amounts = C.parseAmounts(priced).filter((a) => a.value > 0);
       const isRadio = el.type === "radio" || el.getAttribute("role") === "radio";
 
@@ -559,7 +568,7 @@
       // A free or ₹0 extra adds nothing to the bill ("Free Gift Wrap (₹0)",
       // "Complimentary 1-year Warranty"), as on the server.
       if (!amounts.length && (C.parseAmounts(label).some((a) => a.value === 0)
-                              || /\b(free|complimentary|included|no\s+charge)\b/i.test(label))) return;
+                              || /\b(free|complimentary|included|no\s+charges?|no\s+fees?|no\s+(?:extra\s+)?cost|at\s+no\s+cost)\b/i.test(label))) return;
       // No price: only an unambiguous paid extra counts, and never an
       // acknowledgement, card tokenisation or a document sent to you ("I
       // accept the Data Protection Policy", "Email me my warranty certificate").
@@ -665,7 +674,7 @@
     return bg;
   }
 
-  const WORTH_RE = /\b(?:worth|valued\s+at|mrp)\s*(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?/gi;
+  const WORTH_RE = /\b(?:worth|valued\s+at|mrp)\s*(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?|(?:₹|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?\s*(?:worth|value)\b/gi;
 
   const CLOSE_CONTROL_RE = /^([x×✕✖✗]|close|dismiss)$/i;
 

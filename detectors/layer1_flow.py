@@ -689,8 +689,11 @@ def _is_billing_cycle_choice(control, controls) -> bool:
         return False
     peers = [c for c in controls if c is not control and getattr(c, "input_type", "") == "radio"
              and getattr(c, "group", "") == group]
+    # Any positive price on the peer, not its FIRST figure: "Annual Plan --
+    # ₹0 setup fee, ₹1,999/year" is a paid plan whose first number is 0.
     return bool(peers) and all(
-        is_recurring_label(p.label_text) and (parse_money(p.label_text) or 0) > 0 for p in peers)
+        is_recurring_label(p.label_text) and bool(positive_amounts(strip_non_charge_amounts(p.label_text)))
+        for p in peers)
 
 
 def detect_saas_billing(trace: FunnelTrace) -> List[Violation]:

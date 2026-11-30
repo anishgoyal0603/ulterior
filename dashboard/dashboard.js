@@ -1081,6 +1081,7 @@ async function loadCoverage() {
 }
 
 async function boot() {
+  const gen = workspaceGeneration;
   document.getElementById("run-status").textContent = "";
   // Coverage first: it populates the tier map the chart colours by.
   // allSettled, not all — one failing panel must never blank the others,
@@ -1090,6 +1091,9 @@ async function boot() {
   const results = await Promise.allSettled([loadAdapters(), loadDashboard(), loadReports()]);
   // A locked dashboard is shown by the key card and the gate, not by an
   // error banner: nothing is broken, it is waiting for a key.
+  // A failure from a workspace already left (the key changed meanwhile)
+  // must not flash over the new one.
+  if (gen !== workspaceGeneration) return;
   const failed = results.find(r => r.status === "rejected" && !(r.reason instanceof AuthError));
   if (failed) showConnectionError(failed.reason);
 }

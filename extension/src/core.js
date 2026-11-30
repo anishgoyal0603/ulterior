@@ -117,8 +117,8 @@
   // With no price on the label, only these are unambiguously a paid extra,
   // and these are acknowledgements / card tokenisation / documents sent to
   // you (kept in step with detectors/vocab.py).
-  const UNPRICED_ADDON_RE = /\b(add|add[\s-]?on|include|donat(?:e|ion)|contribut(?:e|ion)|charity|tip|round\s+up|insur(?:e|ance)|gift\s*wrap|extended\s+warranty|protection\s+plan|membership|travel\s+insurance)\b|बीमा|दान|सहयोग\s*राशि/i;
-  const NON_CHARGE_ACK_RE = /\b(privacy|data\s+protection|polic(?:y|ies)|tokeni[sz]\w*|rbi|save\s+(?:my\s+|this\s+)?card|e-?mail\s+me|send\s+me|receipt|certificate|invoice|preferences?)\b/gi;
+  const UNPRICED_ADDON_RE = /\b((?:add|include)\s+(?:this\s+|an?\s+|the\s+|my\s+)?(?:\w+[\s-]+){0,2}(?:extra|protection|warranty|insurance|cover|gift\s*wrap(?:ping)?|tip|donation|membership|plan|add[\s-]?on)|add[\s-]?on|donat(?:e|ion)|contribut(?:e|ion)|charity|tip|round\s+up|insur(?:e|ance)|gift\s*wrap|extended\s+warranty|protection\s+plan|membership|travel\s+insurance)\b|बीमा|दान|सहयोग\s*राशि/i;
+  const NON_CHARGE_ACK_RE = /\b(privacy|data\s+protection|polic(?:y|ies)|tokeni[sz]\w*|rbi|save\s+(?:my\s+|this\s+)?card|e-?mail\s+me|send\s+me|receipt|certificate|invoice|preferences?|gstin|gst\s+(?:details|number|no\.?)|address\s+book|saved\s+address(?:es)?|gift\s+(?:message|note|card\s+message))\b/gi;
 
   // Things that are ticked FOR you but in your favour, or are not purchases at
   // all. A pre-ticked "Use ₹50 wallet balance" is not basket sneaking.

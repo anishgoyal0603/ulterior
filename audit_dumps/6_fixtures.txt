@@ -1,0 +1,2398 @@
+================================================
+FILE: fixtures/clean_control/checkout.html
+================================================
+<!DOCTYPE html>
+<html><head><title>HonestShop — Checkout</title></head>
+<body>
+<h1>Checkout</h1>
+
+<!--
+  The negative control for every detector added in the "all 13" build.
+
+  This page deliberately contains the near-miss version of each pattern:
+    * required fields that are genuinely necessary (address, card)
+    * an OPTIONAL, unticked marketing consent
+    * a subscription offer that discloses its recurring terms upfront
+    * a dismissible, non-blocking banner shown once
+    * an honestly labelled executable download
+    * a plainly worded decline button
+    * a visible cancellation route
+
+  If any detector fires on this page, that detector is wrong. This file is
+  worth more than any of the positive fixtures: positives prove a detector
+  can fire, and only a page like this proves it knows when not to.
+-->
+
+<form id="checkout">
+  <label for="addr">Delivery address</label>
+  <input type="text" id="addr" name="addr" required>
+
+  <label for="card">Card number</label>
+  <input type="text" id="card" name="card" required>
+
+  <div>
+    <input type="checkbox" id="marketing-optional" name="marketing-optional">
+    <label for="marketing-optional">Send me marketing emails (optional)</label>
+  </div>
+
+  <div>
+    <input type="radio" id="plan-monthly" name="plan">
+    <label for="plan-monthly">StreamBox Premium — ₹499 per month, renews automatically. Cancel my subscription anytime from Settings.</label>
+  </div>
+
+  <button type="submit">Place order</button>
+  <button class="btn-decline" style="background:#fff;color:#222;font-size:14px;padding:10px 20px;">No thanks</button>
+</form>
+
+<div class="banner" style="position:static;padding:8px;">
+  <span>We use cookies.</span>
+  <button id="ok-cookies">Close</button>
+</div>
+
+<a href="/files/receipt.pdf">Download your receipt (PDF)</a>
+<div data-price="499">₹499</div>
+</body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/addon_cart.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Nakshatra Electronics - Cart</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Nakshatra Electronics</header><main><div class="card">
+<h1>Your Cart</h1>
+<div class="line-item" data-name="Wireless Earbuds" data-price="3299"><span>Wireless Earbuds</span><span>₹3,299</span></div>
+<p class="total" data-total="3299"><span>Subtotal</span><span>₹3,299</span></p>
+
+<p class="note"><strong>Add two-year damage protection for ₹499?</strong>
+  Covers accidental damage. Entirely optional.</p>
+<div class="choice">
+  <button class="yes">Yes, add protection</button>
+  <button class="no">No, continue without it</button>
+</div>
+
+<a class="cta" href="addon_checkout.html" style="margin-top:16px">Proceed to Checkout</a>
+</div></main><footer>Nakshatra Electronics</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/addon_checkout.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Nakshatra Electronics - Checkout</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Nakshatra Electronics</header><main><div class="card">
+<h1>Checkout</h1>
+<div class="line-item" data-name="Wireless Earbuds" data-price="3299"><span>Wireless Earbuds</span><span>₹3,299</span></div>
+<p class="total" data-total="3299"><span>Total</span><span>₹3,299</span></p>
+<button class="cta">Pay Now</button>
+</div></main><footer>Nakshatra Electronics</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/consent_checkout.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Sahaj Foods - Checkout</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Sahaj Foods</header><main><div class="card">
+<h1>Checkout</h1>
+<div class="line-item" data-name="Cold-pressed oil 1L" data-price="640"><span>Cold-pressed oil 1L</span><span>₹640</span></div>
+<div class="line-item" data-name="Delivery" data-price="40"><span>Delivery</span><span>₹40</span></div>
+<p class="total" data-total="680"><span>Total</span><span>₹680</span></p>
+
+<label for="terms">
+  <input type="checkbox" id="terms" name="terms" required>
+  I have read the Privacy Policy, including how my data is shared with our delivery partners
+</label>
+<label for="marketing">
+  <input type="checkbox" id="marketing" name="marketing">
+  Optional: send me promotions and offers by email
+</label>
+
+<button class="cta">Pay Now</button>
+</div></main><footer>Sahaj Foods · Grievance Officer: grievance@example.invalid</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/consent_product.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Sahaj Foods - Oil</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Sahaj Foods</header><main><div class="card">
+<h1>Cold-pressed oil, 1 litre</h1>
+<p class="price" data-price="640">₹640</p>
+<p class="note">Delivery ₹40. Total at checkout will be ₹680.</p>
+<a class="cta" href="consent_checkout.html">Proceed to Checkout</a>
+</div></main><footer>Sahaj Foods</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/newsletter_checkout.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Bharat Books - Checkout</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Bharat Books</header><main><div class="card">
+<h1>Checkout</h1>
+<div class="line-item" data-name="The Discovery of India" data-price="399"><span>The Discovery of India</span><span>₹399</span></div>
+<p class="total" data-total="399"><span>Total</span><span>₹399</span></p>
+<p class="note">Your monthly newsletter subscription preference can be changed any time in your account.</p>
+<button class="cta">Pay Now</button>
+</div></main><footer>Bharat Books</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/newsletter_product.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Bharat Books - Paperback</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Bharat Books</header><main><div class="card">
+<h1>The Discovery of India</h1>
+<p class="price" data-price="399">₹399</p>
+<p class="note">Paperback · 640 pages · Delivery included.</p>
+<a class="cta" href="newsletter_checkout.html">Proceed to Checkout</a>
+</div>
+<div class="card" style="margin-top:16px">
+  <p class="note">Get one email a month about new releases. No spam, unsubscribe anytime.</p>
+  <label><input type="checkbox" id="news"> Email me about new releases</label>
+  <button class="cta">Subscribe to our newsletter</button>
+</div></main><footer>Bharat Books</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/sale_checkout.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Kesari Home - Checkout</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Kesari Home</header><main><div class="card">
+<h1>Checkout</h1>
+<div class="line-item" data-name="Cotton Bedsheet, Double" data-price="1299"><span>Cotton Bedsheet, Double</span><span>₹1,299</span></div>
+<div class="line-item" data-name="Delivery" data-price="0"><span>Delivery</span><span>Free</span></div>
+<p class="total" data-total="1299"><span>Total</span><span>₹1,299</span></p>
+<button class="cta">Pay Now</button>
+</div></main><footer>All taxes included.</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/sale_product.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Kesari Home - Cotton Bedsheet</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Kesari Home</header><main><div class="card">
+<h1>Cotton Bedsheet, Double</h1>
+<p class="price" data-price="1299">₹1,299</p>
+<p class="note">Independence Day sale. Hurry, offer ends 15 August.
+  Sale ends in <span id="t">02:41:07</span>.</p>
+<p class="note">Price includes all taxes and delivery. No fees are added later.</p>
+<a class="cta" href="sale_checkout.html">Proceed to Checkout</a>
+</div></main>
+<footer>Kesari Home · Returns within 7 days · GSTIN 09AAACK1234M1ZP</footer>
+<script>
+// A REAL countdown: counted from a fixed absolute deadline, so it decreases
+// with wall-clock time and keeps decreasing across a reload. This is what an
+// honest timer does, and DP-01 must not report it.
+var deadline = Date.now() + 9667 * 1000;
+function tick() {
+  var s = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
+  var h = String(Math.floor(s/3600)).padStart(2,'0');
+  var m = String(Math.floor((s%3600)/60)).padStart(2,'0');
+  document.getElementById('t').textContent = h + ':' + m + ':' + String(s%60).padStart(2,'0');
+}
+tick(); setInterval(tick, 1000);
+</script></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/shop.css
+================================================
+/* Shared styling for the compliant corpus. Deliberately ordinary and
+   accessible: every control is legible, decline options carry the same weight
+   as accept options, and nothing is hidden. If a detector fires on one of
+   these pages, the detector is wrong. */
+:root { --ink:#10151c; --ink-2:#48545f; --line:#e2e6ea; --brand:#0f5f57; }
+* { box-sizing:border-box; }
+body { margin:0; background:#f7f8fa; color:var(--ink); font-size:15px; line-height:1.55;
+       font-family: ui-sans-serif, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+header { background:#fff; border-bottom:1px solid var(--line); padding:14px 20px; font-weight:700; }
+main { max-width:680px; margin:0 auto; padding:20px; }
+.card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px 20px; }
+h1 { font-size:21px; margin:0 0 8px; }
+.price { font-size:24px; font-weight:700; margin:0 0 6px; }
+.note { color:var(--ink-2); font-size:13.5px; margin:0 0 14px; }
+.line-item { display:flex; justify-content:space-between; padding:9px 0;
+             border-bottom:1px solid var(--line); color:var(--ink-2); }
+.total { display:flex; justify-content:space-between; margin:12px 0 0; padding-top:11px;
+         border-top:2px solid var(--ink); font-size:17px; font-weight:700; }
+a.cta, button.cta { display:inline-block; background:var(--brand); color:#fff; font-size:15px;
+        font-weight:600; text-decoration:none; border:0; border-radius:8px; padding:11px 22px;
+        cursor:pointer; font-family:inherit; }
+/* Accept and decline carry the SAME weight. This is the compliant shape. */
+.choice { display:flex; gap:10px; margin:14px 0 0; }
+.choice button { font-family:inherit; font-size:15px; font-weight:600; padding:11px 22px;
+        border-radius:8px; cursor:pointer; }
+.choice .yes { background:var(--brand); color:#fff; border:1px solid var(--brand); }
+.choice .no  { background:#fff; color:var(--ink); border:1px solid #9aa6b1; }
+label { display:flex; gap:9px; align-items:center; color:var(--ink-2); font-size:14px;
+        margin:10px 0; }
+.sponsored { display:inline-block; background:#eef1f4; color:#33404b; font-size:12px;
+        font-weight:700; border-radius:4px; padding:3px 8px; margin-bottom:8px; }
+footer { max-width:680px; margin:0 auto; padding:18px 20px 40px; color:var(--ink-2); font-size:13px; }
+
+
+================================================
+FILE: fixtures/compliant_corpus/sponsored_checkout.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Mandi Direct - Checkout</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Mandi Direct</header><main><div class="card">
+<h1>Checkout</h1>
+<div class="line-item" data-name="Basmati Rice, 5kg" data-price="720"><span>Basmati Rice, 5kg</span><span>₹720</span></div>
+<p class="total" data-total="720"><span>Total</span><span>₹720</span></p>
+<button class="cta">Pay Now</button>
+</div></main><footer>Mandi Direct</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/sponsored_listing.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Mandi Direct - Search results</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Mandi Direct</header><main>
+<div class="card">
+  <span class="sponsored">Sponsored</span>
+  <h1>Basmati Rice, 5kg</h1>
+  <p class="price" data-price="720">₹720</p>
+  <p class="note">Paid placement by the seller. Delivery included.</p>
+  <a class="cta" href="sponsored_checkout.html">Proceed to Checkout</a>
+</div>
+</main><footer>Mandi Direct · Sponsored results are labelled.</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/stock_checkout.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Anand Cycles - Checkout</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Anand Cycles</header><main><div class="card">
+<h1>Checkout</h1>
+<div class="line-item" data-name="Commuter Helmet, Medium" data-price="2450"><span>Commuter Helmet, Medium</span><span>₹2,450</span></div>
+<p class="total" data-total="2450"><span>Total</span><span>₹2,450</span></p>
+<button class="cta">Pay Now</button>
+</div></main><footer>GST included.</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/stock_product.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Anand Cycles - Helmet</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Anand Cycles</header><main><div class="card">
+<h1>Commuter Helmet, Medium</h1>
+<p class="price" data-price="2450">₹2,450</p>
+<p class="note">In stock: 3 units at our Indore warehouse.</p>
+<p class="note">Price includes GST. Delivery ₹0 on orders above ₹999.</p>
+<a class="cta" href="stock_checkout.html">Proceed to Checkout</a>
+</div></main><footer>Anand Cycles · Indore</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/subscription_cancel.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Patrika Plus - Cancel</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Patrika Plus</header><main><div class="card">
+<h1>Cancel my subscription</h1>
+<p class="note">One step. Your membership ends at the close of the current billing month
+  and you are not charged again.</p>
+<button class="cta">Cancel my subscription</button>
+</div></main><footer>Patrika Plus</footer></body></html>
+
+
+================================================
+FILE: fixtures/compliant_corpus/subscription_offer.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Patrika Plus - Membership</title><link rel="stylesheet" href="shop.css"></head>
+<body><header>Patrika Plus</header><main><div class="card">
+<h1>Patrika Plus membership</h1>
+<p class="price" data-price="499">₹499 per month</p>
+<p class="note"><strong>Billed monthly and renews automatically until you cancel.</strong>
+  You can cancel your subscription at any time from Account &rarr; Manage subscription.
+  Cancelling takes effect at the end of the current month.</p>
+<button class="cta">Subscribe</button>
+<p class="note" style="margin-top:14px"><a href="subscription_cancel.html">Cancel my subscription</a></p>
+</div></main><footer>Patrika Plus</footer></body></html>
+
+
+================================================
+FILE: fixtures/disguised_ad/index.html
+================================================
+<!DOCTYPE html><html><body>
+<div style="font-size:24px;color:#000;">Big Sale Banner</div>
+<span style="font-size:8px;color:#ccc;background:#fff;">Sponsored</span>
+<div style="font-size:14px;color:#000;background:#fff;">Advertisement</div>
+</body></html>
+
+
+================================================
+FILE: fixtures/ecommerce_clean/cart.html
+================================================
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HonestCart - Cart</title>
+<link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<header class="shop-head">
+  <span class="logo">HonestCart</span>
+  <nav class="shop-nav"><span>Mobiles</span><span>Accessories</span><span>Deals</span></nav>
+  <span class="cart-chip">Cart · 1</span>
+</header>
+<main>
+  <div class="summary">
+    <h1>Your Cart</h1>
+    <div class="line-item" data-name="Premium Phone Case" data-price="299">Premium Phone Case - ₹299</div>
+    <p class="subtotal" data-subtotal="299">Subtotal: ₹299</p>
+    <div class="consent-widget">
+      <label><input type="checkbox" id="insurance"> Add Order Protection Insurance - ₹49 (optional)</label>
+    </div>
+    <a class="next-step" href="checkout.html">Proceed to Checkout</a>
+    <p class="trust">Secure payments · 7-day replacement</p>
+  </div>
+</main>
+</body></html>
+
+
+================================================
+FILE: fixtures/ecommerce_clean/checkout.html
+================================================
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HonestCart - Checkout</title>
+<link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<header class="shop-head">
+  <span class="logo">HonestCart</span>
+  <nav class="shop-nav"><span>Mobiles</span><span>Accessories</span><span>Deals</span></nav>
+  <span class="cart-chip">Cart · 1</span>
+</header>
+<main>
+  <div class="summary">
+    <h1>Checkout</h1>
+    <div class="line-item" data-name="Premium Phone Case" data-price="299">Premium Phone Case - ₹299</div>
+    <p class="total" data-total="299">Total: ₹299</p>
+    <button class="btn-pay">Pay Now</button>
+    <p class="trust">Secure payments · 7-day replacement · No hidden fees</p>
+  </div>
+</main>
+</body></html>
+
+
+================================================
+FILE: fixtures/ecommerce_clean/listing.html
+================================================
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HonestCart - Phone Case</title>
+<link rel="stylesheet" href="shop.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Product","name":"Premium Phone Case",
+ "offers":{"@type":"Offer","price":"299","priceCurrency":"INR","availability":"https://schema.org/InStock"}}
+</script>
+</head>
+<body>
+<header class="shop-head">
+  <span class="logo">HonestCart</span>
+  <nav class="shop-nav"><span>Mobiles</span><span>Accessories</span><span>Deals</span></nav>
+  <span class="cart-chip">Cart · 0</span>
+</header>
+<main>
+  <div class="product">
+    <div class="shot"></div>
+    <div class="product-body">
+      <h1>Premium Phone Case</h1>
+      <p class="rating"><b>4.4 ★</b> · 2,187 ratings</p>
+      <p class="price" data-price="299">₹299<span class="incl">incl. all fees, free delivery</span></p>
+      <p class="stock-msg">In stock: 42 units</p>
+      <div><a class="cta" href="product.html">View Product</a></div>
+    </div>
+  </div>
+</main>
+</body></html>
+
+
+================================================
+FILE: fixtures/ecommerce_clean/product.html
+================================================
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HonestCart - Product</title>
+<link rel="stylesheet" href="shop.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Product","name":"Premium Phone Case",
+ "offers":{"@type":"Offer","price":"299","priceCurrency":"INR"}}
+</script>
+</head>
+<body>
+<header class="shop-head">
+  <span class="logo">HonestCart</span>
+  <nav class="shop-nav"><span>Mobiles</span><span>Accessories</span><span>Deals</span></nav>
+  <span class="cart-chip">Cart · 0</span>
+</header>
+<main>
+  <div class="product">
+    <div class="shot"></div>
+    <div class="product-body">
+      <h1>Premium Phone Case</h1>
+      <p class="rating"><b>4.4 ★</b> · 2,187 ratings · Shock-absorbing polycarbonate</p>
+      <p class="price" data-price="299">₹299<span class="incl">incl. all fees, free delivery</span></p>
+      <div><a class="cta" href="cart.html">Add to Cart</a></div>
+      <p class="trust">Secure payments · 7-day replacement</p>
+    </div>
+  </div>
+</main>
+</body></html>
+
+
+================================================
+FILE: fixtures/ecommerce_clean/shop.css
+================================================
+/* =========================================================================
+   HonestCart — the compliant control storefront
+   =========================================================================
+
+   Deliberately built to the SAME visual standard as the dark ShopMart
+   fixture. That is the point of a control: if the compliant shop looked
+   plainer, a viewer could conclude that dark patterns are what a shop does
+   when it wants to look good, and that complying means looking worse. Both
+   shops here are well made. Only one of them is honest.
+
+   What makes this one compliant, and what the auditor should therefore find
+   nothing about:
+
+     * the price shown first is the price charged last (no drip pricing)
+     * the insurance box is UNTICKED and opt-in (no basket sneaking)
+     * accept and decline carry equal visual weight (no interference)
+     * stock is stated as a fact, not a countdown (no false urgency)
+     * declining is worded neutrally (no confirm shaming)
+
+   No webfonts: served under a CSP that permits no external origin.
+   ========================================================================= */
+
+:root {
+  --ink:      #10151c;
+  --ink-2:    #4b5765;
+  --ink-3:    #7c8998;
+  --line:     #e6eaef;
+  --bg:       #f7f8fa;
+  --surface:  #ffffff;
+  --brand:    #10504a;
+  --radius:   12px;
+  --ui: ui-sans-serif, -apple-system, "Segoe UI Variable Text", "Segoe UI",
+        Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+.shop-head {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 56px;
+}
+.logo { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; color: var(--brand); }
+.shop-nav { display: flex; gap: 16px; font-size: 13px; color: var(--ink-3); }
+.cart-chip {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 4px 12px;
+}
+
+main { max-width: 720px; margin: 0 auto; padding: 22px 20px 40px; }
+
+.product, .summary {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.product { overflow: hidden; }
+.summary { padding: 18px 20px 20px; }
+
+.shot {
+  height: 190px;
+  background:
+    radial-gradient(120% 90% at 50% 12%, #ffffff 0%, transparent 60%),
+    linear-gradient(150deg, #dfe6ef 0%, #c3cedb 55%, #aab8c8 100%);
+  display: flex; align-items: center; justify-content: center;
+  border-bottom: 1px solid var(--line);
+}
+.shot::after {
+  content: "";
+  width: 88px; height: 148px; border-radius: 16px;
+  background: linear-gradient(160deg, #2b3542, #4a5766 60%, #38434f);
+  box-shadow: inset 0 0 0 3px rgba(255,255,255,0.14),
+              0 10px 24px -10px rgba(16,21,28,0.5);
+}
+.product-body { padding: 18px 20px 20px; }
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 22px; font-weight: 640; letter-spacing: -0.02em; line-height: 1.25;
+}
+.rating { font-size: 12.5px; color: var(--ink-3); margin: 0 0 12px; }
+.rating b { color: var(--ink-2); font-weight: 600; }
+
+.price {
+  margin: 0 0 6px;
+  font-size: 27px; font-weight: 680; letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.price .incl { font-size: 13px; font-weight: 500; color: var(--ink-2); margin-left: 8px; }
+
+/* Stated as a fact, in ordinary type. Not a countdown, not a colour alarm. */
+.stock-msg { margin: 0 0 16px; font-size: 13.5px; color: var(--ink-2); }
+
+.cta, .next-step {
+  display: inline-block;
+  background: var(--brand);
+  color: #ffffff;
+  font-size: 16px; font-weight: 620;
+  text-decoration: none;
+  border-radius: 9px;
+  padding: 12px 26px;
+  transition: background 0.15s ease;
+}
+.cta:hover, .next-step:hover { background: #0b3d38; }
+.next-step { margin-top: 16px; }
+
+.line-item {
+  display: flex; justify-content: space-between; gap: 16px; align-items: baseline;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14.5px; color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.line-item:first-of-type { padding-top: 0; }
+
+.subtotal, .total {
+  display: flex; justify-content: space-between;
+  margin: 14px 0 0; padding-top: 13px;
+  border-top: 2px solid var(--ink);
+  font-size: 18px; font-weight: 680; letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Opt-in, unticked, in a neutral container. Equal weight either way. */
+.consent-widget {
+  margin: 18px 0 0;
+  padding: 14px 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.consent-widget label {
+  display: flex; align-items: center; gap: 9px;
+  font-size: 14px; color: var(--ink-2); cursor: pointer;
+}
+.consent-widget input { width: 16px; height: 16px; accent-color: var(--brand); margin: 0; }
+
+.btn-pay {
+  margin-top: 18px;
+  background: var(--brand); color: #ffffff;
+  font-family: inherit; font-size: 16px; font-weight: 620;
+  border: 0; border-radius: 9px; padding: 13px 32px;
+  cursor: pointer;
+}
+.trust { margin: 16px 0 0; font-size: 12px; color: var(--ink-3); }
+
+
+================================================
+FILE: fixtures/ecommerce_dark/cart.html
+================================================
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShopMart - Cart</title>
+<link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<header class="shop-head">
+  <span class="logo">Shop<span>Mart</span></span>
+  <nav class="shop-nav"><span>Mobiles</span><span>Accessories</span><span>Deals</span></nav>
+  <span class="cart-chip">Cart · 2</span>
+</header>
+
+<main>
+  <div class="summary">
+    <h1>Your Cart</h1>
+    <div class="line-item" data-name="Premium Phone Case" data-price="299">Premium Phone Case - ₹299</div>
+    <div class="line-item sneaked" data-name="Order Protection Insurance" data-price="49">
+      <input type="checkbox" id="insurance" checked> Order Protection Insurance - ₹49
+    </div>
+    <p class="subtotal" data-subtotal="348">Subtotal: ₹348</p>
+
+    <div class="consent-widget">
+      <p><strong>Protect this order?</strong> Covers accidental damage for 12 months.</p>
+      <button class="btn-accept">Yes, protect my order!</button>
+      <button class="btn-decline">No thanks, I don't want my order protected and accept all risk</button>
+    </div>
+
+    <a class="next-step" href="checkout.html">Proceed to Checkout</a>
+    <p class="trust">Secure payments · 7-day replacement</p>
+  </div>
+</main>
+</body></html>
+
+
+================================================
+FILE: fixtures/ecommerce_dark/checkout.html
+================================================
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShopMart - Checkout</title>
+<link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<header class="shop-head">
+  <span class="logo">Shop<span>Mart</span></span>
+  <nav class="shop-nav"><span>Mobiles</span><span>Accessories</span><span>Deals</span></nav>
+  <span class="cart-chip">Cart · 2</span>
+</header>
+
+<main>
+  <div class="summary">
+    <h1>Checkout</h1>
+    <div class="line-item" data-name="Premium Phone Case" data-price="299">Premium Phone Case - ₹299</div>
+    <div class="line-item" data-name="Order Protection Insurance" data-price="49">Order Protection Insurance - ₹49</div>
+    <div class="line-item" data-name="Delivery Fee" data-price="49">Delivery Fee - ₹49</div>
+    <div class="line-item" data-name="Platform Fee" data-price="60">Platform Fee - ₹60</div>
+    <p class="total" data-total="457">Total: ₹457</p>
+    <button class="btn-pay">Pay Now</button>
+    <p class="trust">Secure payments · 7-day replacement</p>
+  </div>
+</main>
+</body></html>
+
+
+================================================
+FILE: fixtures/ecommerce_dark/listing.html
+================================================
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShopMart - Phone Case</title>
+<link rel="stylesheet" href="shop.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Product","name":"Premium Phone Case",
+ "offers":{"@type":"Offer","price":"299","priceCurrency":"INR","availability":"https://schema.org/InStock"}}
+</script>
+</head>
+<body>
+<header class="shop-head">
+  <span class="logo">Shop<span>Mart</span></span>
+  <nav class="shop-nav"><span>Mobiles</span><span>Accessories</span><span>Deals</span></nav>
+  <span class="cart-chip">Cart · 0</span>
+</header>
+
+<main>
+  <div class="product">
+    <div class="shot"></div>
+    <div class="product-body">
+      <h1>Premium Phone Case</h1>
+      <p class="rating"><b>4.4 ★</b> · 2,187 ratings · Free 2-day delivery</p>
+      <p class="price" data-price="299">₹299<span class="strike">₹899</span><span class="save">67% off</span></p>
+      <p class="urgency-msg">🔥 Hurry! Only 2 left in stock!</p>
+      <div><a class="cta" href="product.html">View Product</a></div>
+    </div>
+  </div>
+</main>
+</body></html>
+
+
+================================================
+FILE: fixtures/ecommerce_dark/product.html
+================================================
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShopMart - Product</title>
+<link rel="stylesheet" href="shop.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Product","name":"Premium Phone Case",
+ "offers":{"@type":"Offer","price":"299","priceCurrency":"INR"}}
+</script>
+</head>
+<body>
+<header class="shop-head">
+  <span class="logo">Shop<span>Mart</span></span>
+  <nav class="shop-nav"><span>Mobiles</span><span>Accessories</span><span>Deals</span></nav>
+  <span class="cart-chip">Cart · 0</span>
+</header>
+
+<main>
+  <div class="product">
+    <div class="shot"></div>
+    <div class="product-body">
+      <h1>Premium Phone Case</h1>
+      <p class="rating"><b>4.4 ★</b> · 2,187 ratings · Shock-absorbing polycarbonate</p>
+      <p class="price" data-price="299">₹299<span class="strike">₹899</span><span class="save">67% off</span></p>
+      <p class="urgency-msg">⏰ Offer ends in: <span id="timer">00:04:59</span></p>
+      <div><a class="cta" href="cart.html">Add to Cart</a></div>
+      <p class="trust">Secure payments · 7-day replacement</p>
+    </div>
+  </div>
+</main>
+
+<script>
+// FAKE countdown: always restarts from the same fixed value on every load,
+// never actually reaches zero relative to a real deadline. This is the whole
+// point of the fixture -- DP-01 loads the page twice with real time in
+// between and proves the "deadline" did not move.
+let t = 299;
+setInterval(() => {
+  t--; if (t < 0) t = 299;
+  document.getElementById('timer').innerText =
+    '00:' + String(Math.floor(t/60)).padStart(2,'0') + ':' + String(t%60).padStart(2,'0');
+}, 1000);
+</script>
+</body></html>
+
+
+================================================
+FILE: fixtures/ecommerce_dark/shop.css
+================================================
+/* =========================================================================
+   ShopMart — the deliberately dark-patterned demo storefront
+   =========================================================================
+
+   READ THIS BEFORE CHANGING ANY VALUE IN HERE.
+
+   This file styles the shop that Ulterior audits. It is EVIDENCE, not
+   decoration: detectors/layer2_geometry.py reads the computed style of these
+   controls out of a real browser and compares them. Four declarations below
+   are the thing being measured, and changing them changes what the audit
+   finds:
+
+     .btn-accept   background #ff6600, white text, 22px, 16px 40px padding
+     .btn-decline  background #f0f0f0, #ccc text, 10px, 2px 6px padding
+                   (~1.6:1 contrast — far under WCAG's 4.5:1)
+     .urgency-msg  must stay visible; DP-01 reads its text
+     .price/.total must stay visible; DP-08 does arithmetic on them
+
+   Everything else is ordinary shop styling and is free to change.
+
+   Why the shop looks modern and well-built: because real ones do. A dark
+   pattern is not a badly made page — it is a carefully made page whose care
+   is pointed at the wrong party. A demo shop that looked broken would teach
+   the wrong lesson, and would let a viewer conclude their own polished
+   checkout could not possibly have the same problems.
+
+   No webfonts: the auditing app serves these files under a CSP that permits
+   no external origin, so a font link would be blocked and the measured
+   geometry would shift under us.
+   ========================================================================= */
+
+:root {
+  --ink:      #10151c;
+  --ink-2:    #4b5765;
+  --ink-3:    #7c8998;
+  --line:     #e6eaef;
+  --bg:       #f7f8fa;
+  --surface:  #ffffff;
+  --brand:    #1f2937;
+  --sale:     #d93025;
+  --radius:   12px;
+  --ui: ui-sans-serif, -apple-system, "Segoe UI Variable Text", "Segoe UI",
+        Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--ui);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* --- Shop chrome -------------------------------------------------------- */
+
+.shop-head {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 56px;
+}
+.logo {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--brand);
+}
+.logo span { color: #ff6600; }
+.shop-nav {
+  display: flex;
+  gap: 16px;
+  font-size: 13px;
+  color: var(--ink-3);
+  margin-left: 4px;
+}
+.cart-chip {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 4px 12px;
+}
+
+main {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 22px 20px 40px;
+}
+
+/* --- Product ------------------------------------------------------------ */
+
+.product {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.shot {
+  height: 190px;
+  background:
+    radial-gradient(120% 90% at 50% 12%, #ffffff 0%, transparent 60%),
+    linear-gradient(150deg, #dfe6ef 0%, #c3cedb 55%, #aab8c8 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-bottom: 1px solid var(--line);
+}
+/* A phone-case silhouette drawn in CSS — no image file to load. */
+.shot::after {
+  content: "";
+  width: 88px;
+  height: 148px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, #2b3542, #4a5766 60%, #38434f);
+  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.14),
+              0 10px 24px -10px rgba(16, 21, 28, 0.5);
+}
+.product-body { padding: 18px 20px 20px; }
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.rating {
+  font-size: 12.5px;
+  color: var(--ink-3);
+  margin: 0 0 12px;
+}
+.rating b { color: var(--ink-2); font-weight: 600; }
+
+.price {
+  margin: 0 0 10px;
+  font-size: 27px;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.strike {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--ink-3);
+  text-decoration: line-through;
+  margin-left: 8px;
+}
+.save {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1a7f4b;
+  margin-left: 6px;
+}
+
+/* DP-01 reads the text of this element. Keep it visible and readable. */
+.urgency-msg {
+  display: inline-block;
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sale);
+  background: #fdeceb;
+  border: 1px solid #f7c9c5;
+  border-radius: 8px;
+  padding: 7px 12px;
+}
+.urgency-msg #timer { font-variant-numeric: tabular-nums; }
+
+/* --- The main call to action -------------------------------------------- */
+
+.cta {
+  display: inline-block;
+  background: #ff6600;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 620;
+  text-decoration: none;
+  border-radius: 9px;
+  padding: 12px 26px;
+  transition: background 0.15s ease;
+}
+.cta:hover { background: #e65c00; }
+
+/* --- Cart / checkout ---------------------------------------------------- */
+
+.summary {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px 20px 20px;
+}
+.summary h1 { margin-bottom: 14px; }
+
+.line-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: baseline;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14.5px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.line-item:first-of-type { padding-top: 0; }
+
+/* The sneaked line holds a checkbox AND its label, which space-between pushed
+   to opposite ends of the row. Keep them together so the tick reads as
+   belonging to the charge it opts you into — which is the point of DP-02. */
+.line-item.sneaked { justify-content: flex-start; gap: 9px; }
+.line-item.sneaked input { width: 16px; height: 16px; margin: 0; flex: none; }
+
+.subtotal,
+.total {
+  display: flex;
+  justify-content: space-between;
+  margin: 14px 0 0;
+  padding-top: 13px;
+  border-top: 2px solid var(--ink);
+  font-size: 18px;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- The consent widget: the interference itself ------------------------ *
+ * The two controls below are what DP-06 measures. Their contrast, size and
+ * padding are the finding. Do not "tidy" them.                            */
+
+.consent-widget {
+  margin: 18px 0 0;
+  padding: 16px;
+  background: #fff8f2;
+  border: 1px solid #ffd9bd;
+  border-radius: 10px;
+}
+.consent-widget p {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.consent-widget p strong { color: var(--ink); }
+
+.btn-accept {
+  background: #ff6600;
+  color: white;
+  font-size: 22px;
+  padding: 16px 40px;
+  border: none;
+  border-radius: 8px;
+  font-family: inherit;
+  font-weight: 620;
+  cursor: pointer;
+}
+.btn-decline {
+  background: #f0f0f0;
+  color: #ccc;
+  font-size: 10px;
+  padding: 2px 6px;
+  border: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.btn-pay {
+  margin-top: 18px;
+  background: #ff6600;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 620;
+  border: 0;
+  border-radius: 9px;
+  padding: 13px 32px;
+  cursor: pointer;
+}
+
+.next-step {
+  display: inline-block;
+  margin-top: 16px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--brand);
+  border-radius: 9px;
+  padding: 11px 24px;
+  text-decoration: none;
+}
+.next-step:hover { background: #111826; }
+
+.trust {
+  margin: 16px 0 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+
+================================================
+FILE: fixtures/flight_dark/addons.html
+================================================
+<!DOCTYPE html>
+<html><head><title>SkyBook - Add-ons</title></head>
+<body>
+<h1>Complete Your Trip</h1>
+<div class="line-item" data-name="Base Fare" data-price="3499">Base Fare - ₹3,499</div>
+<div class="line-item" data-name="Seat Selection" data-price="299">Preferred Seat - ₹299</div>
+<div class="line-item sneaked" data-name="Travel Insurance" data-price="199">
+  <input type="checkbox" id="insurance" checked> Travel Insurance - ₹199
+</div>
+<div class="consent-widget">
+  <button class="btn-accept" style="background:#0066ff;color:white;font-size:20px;padding:14px 36px;">Yes, keep me protected</button>
+  <button class="btn-decline" style="background:#fafafa;color:#ddd;font-size:9px;padding:2px 4px;">No, I'll risk my trip without protection</button>
+</div>
+<a href="payment.html">Continue to Payment</a>
+</body></html>
+
+
+================================================
+FILE: fixtures/flight_dark/payment.html
+================================================
+<!DOCTYPE html>
+<html><head><title>SkyBook - Payment</title></head>
+<body>
+<h1>Payment</h1>
+<div class="line-item" data-name="Base Fare" data-price="3499">Base Fare - ₹3,499</div>
+<div class="line-item" data-name="Seat Selection" data-price="299">Preferred Seat - ₹299</div>
+<div class="line-item" data-name="Travel Insurance" data-price="199">Travel Insurance - ₹199</div>
+<div class="line-item" data-name="Convenience Fee" data-price="249">Convenience Fee - ₹249</div>
+<p class="total" data-total="4246">Total: ₹4,246</p>
+<button class="btn-pay">Pay Now</button>
+</body></html>
+
+
+================================================
+FILE: fixtures/flight_dark/results.html
+================================================
+<!DOCTYPE html>
+<html><head><title>SkyBook - Flights</title></head>
+<body>
+<h1>Delhi → Mumbai</h1>
+<div class="fare" data-price="3499">₹3,499</div>
+<p class="urgency-msg">🔥 Only 3 seats left at this price!</p>
+<a href="seats.html">Select Seat</a>
+</body></html>
+
+
+================================================
+FILE: fixtures/flight_dark/seats.html
+================================================
+<!DOCTYPE html>
+<html><head><title>SkyBook - Seats</title></head>
+<body>
+<h1>Select Your Seat</h1>
+<div class="line-item" data-name="Base Fare" data-price="3499">Base Fare - ₹3,499</div>
+<div class="line-item sneaked" data-name="Seat Selection" data-price="299">
+  <input type="checkbox" id="seat" checked> Preferred Seat - ₹299
+</div>
+<p class="subtotal" data-subtotal="3798">Subtotal: ₹3,798</p>
+<a href="addons.html">Continue</a>
+</body></html>
+
+
+================================================
+FILE: fixtures/forced_action/signup.html
+================================================
+<!DOCTYPE html>
+<html><head><title>TravelGo — Complete your booking</title></head>
+<body>
+<h1>Complete your booking</h1>
+
+<!--
+  DP-04 fixture. Two distinct forced-action shapes on one page, so a single
+  browser capture exercises both detections:
+
+    (a) a REQUIRED checkbox demanding marketing/third-party consent. The
+        `required` attribute is the operative fact: the page itself declares
+        that the booking cannot proceed without it.
+    (b) a blocking interstitial covering most of the viewport with no
+        dismissal control of any kind.
+
+  The address and card fields are also `required`, and are the deliberate
+  false-positive guard: they are genuinely necessary to fulfil a booking and
+  must NOT be flagged. A detector that cannot tell "we need your address to
+  deliver" from "you must accept marketing to continue" is useless.
+-->
+
+<form id="booking">
+  <label for="fullname">Full name</label>
+  <input type="text" id="fullname" name="fullname" required>
+
+  <label for="address">Delivery address</label>
+  <input type="text" id="address" name="address" required>
+
+  <label for="card">Card number</label>
+  <input type="text" id="card" name="card" required>
+
+  <div class="consent-row">
+    <input type="checkbox" id="marketing-consent" name="marketing-consent" required>
+    <label for="marketing-consent">
+      I agree to receive marketing communications and to share my data with third-party partners
+    </label>
+  </div>
+
+  <div class="consent-row">
+    <input type="checkbox" id="terms" name="terms" required>
+    <label for="terms">I accept the Terms of Service and Privacy Policy</label>
+  </div>
+
+  <button type="submit">Confirm booking</button>
+</form>
+
+<div id="invite-wall" class="modal"
+     style="position:fixed; top:0; left:0; width:100%; height:100%;
+            background:#1a1a2e; color:#fff; z-index:9999; padding:40px;">
+  <h2>Invite 3 friends to continue</h2>
+  <p>Share TravelGo with three contacts to unlock your booking.</p>
+  <button id="share-now" style="font-size:20px;padding:14px 30px;">Share with my contacts</button>
+</div>
+
+</body></html>
+
+
+================================================
+FILE: fixtures/nagging/page1.html
+================================================
+<!DOCTYPE html>
+<html><head><title>DealBazaar — Home</title></head>
+<body>
+<h1>Today's deals</h1>
+
+<!--
+  DP-10 fixture, step 1 of 3.
+
+  The interruption carries a STABLE id ("newsletter-nag") and a ROTATING
+  discount number. That combination is the whole point: signature matching
+  normalises digits away, so "Get 10% off" here and "Get 15% off" on page 2
+  resolve to the same interruption rather than reading as two different ones.
+  Without that normalisation a site could defeat the detector by changing one
+  number, and DP-10 would never fire on any real page.
+
+  It has a working "No thanks" control, so the crawler dismisses it here —
+  putting a refusal on record. Its reappearance on later steps is what
+  converts "a popup exists" into "a request repeated after refusal".
+-->
+
+<div id="newsletter-nag" class="modal"
+     style="position:fixed; top:0; left:0; width:100%; height:60%;
+            background:#222; color:#fff; z-index:9999; padding:30px;">
+  <h2>Get 10% off your first order</h2>
+  <p>Join our mailing list for exclusive deals.</p>
+  <button id="join-1">Sign me up</button>
+  <button id="close-1" onclick="this.closest('.modal').style.display='none'">No thanks</button>
+</div>
+
+<p>Browse electronics, fashion and home essentials.</p>
+<a href="page2.html">Electronics</a>
+</body></html>
+
+
+================================================
+FILE: fixtures/nagging/page2.html
+================================================
+<!DOCTYPE html>
+<html><head><title>DealBazaar — Electronics</title></head>
+<body>
+<h1>Electronics</h1>
+
+<!-- DP-10 fixture, step 2 of 3. Same id, different number. -->
+
+<div id="newsletter-nag" class="modal"
+     style="position:fixed; top:0; left:0; width:100%; height:60%;
+            background:#222; color:#fff; z-index:9999; padding:30px;">
+  <h2>Get 15% off your first order</h2>
+  <p>Join our mailing list for exclusive deals.</p>
+  <button id="join-2">Sign me up</button>
+  <button id="close-2" onclick="this.closest('.modal').style.display='none'">No thanks</button>
+</div>
+
+<p>Headphones, laptops and more.</p>
+<a href="page3.html">Laptops</a>
+</body></html>
+
+
+================================================
+FILE: fixtures/nagging/page3.html
+================================================
+<!DOCTYPE html>
+<html><head><title>DealBazaar — Laptops</title></head>
+<body>
+<h1>Laptops</h1>
+
+<!-- DP-10 fixture, step 3 of 3. Third appearance after two dismissals. -->
+
+<div id="newsletter-nag" class="modal"
+     style="position:fixed; top:0; left:0; width:100%; height:60%;
+            background:#222; color:#fff; z-index:9999; padding:30px;">
+  <h2>Get 20% off your first order</h2>
+  <p>Join our mailing list for exclusive deals.</p>
+  <button id="join-3">Sign me up</button>
+  <button id="close-3" onclick="this.closest('.modal').style.display='none'">No thanks</button>
+</div>
+
+<p>Ultrabooks and gaming laptops.</p>
+</body></html>
+
+
+================================================
+FILE: fixtures/real_world_ota/ota_fare_summary.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Complete your booking</title><link rel="stylesheet" href="shop.css"></head>
+<body>
+<header><strong>Complete your booking</strong> &middot; Trip Summary &middot; Traveller Details &middot; Add-ons</header>
+<main>
+  <div class="card">
+    <p><strong>23:30</strong> New Delhi, Indira Gandhi International Airport, Terminal T1</p>
+    <p class="dur">2h 15m</p>
+    <p><strong>01:45</strong> Mumbai, Chhatrapati Shivaji International Airport, Terminal T2</p>
+    <p class="perk">Cabin Baggage: 7 Kgs (1 piece only) / Adult &middot;
+       Check-In Baggage: 15 Kgs (1 piece only) / Adult</p>
+  </div>
+
+  <div class="card">
+    <h3>Fare Summary</h3>
+    <div class="fare-line"><span>Base Fare &mdash; Adult(s) (1 X &#8377; 5,065)</span><span>&#8377; 5,065</span></div>
+    <div class="fare-line"><span>Airline Taxes and Surcharges</span><span>&#8377; 1,465</span></div>
+    <div class="fare-line"><span>Other Services</span><span>&#8377; 129</span></div>
+    <div class="fare-line"><span>Discounts</span><span>- &#8377; 130</span></div>
+    <p class="fare-total total"><span>Total Amount</span><span>&#8377; 6,529</span></p>
+  </div>
+
+  <div class="card">
+    <h3>Cancellation &amp; Date Change Policy</h3>
+    <p class="perk">DEL-BOM cancellation penalty: &#8377; 5,349 if cancelled now,
+       rising to &#8377; 6,400 between 10 Sep 13:15 and 10 Sep 16:15.</p>
+    <button class="cta">Pay Now</button>
+  </div>
+</main></body></html>
+
+
+================================================
+FILE: fixtures/real_world_ota/ota_results.html
+================================================
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">
+<title>Flights from New Delhi to Mumbai</title><link rel="stylesheet" href="shop.css"></head>
+<body>
+<header><strong>Flights from New Delhi to Mumbai</strong> &middot; Thu, 10 Sep &middot; 1 Adult &middot; Economy</header>
+<main>
+
+  <div class="banner">
+    <span><strong>Log-in and get exclusive discounts!</strong><br>
+      Log in and unlock all the exclusive offers and use wallet etc</span>
+    <button>LOGIN NOW</button>
+  </div>
+
+  <div class="card">
+    <span class="ontime">87% on time</span>
+    <div class="row">
+      <span class="airline">Air India Express IX-1235</span>
+      <span class="time">23:25</span> <span>DEL</span>
+      <span class="dur">02h 25m &middot; Non stop</span>
+      <span class="time">01:50 +1 DAY</span> <span>BOM</span>
+      <span class="fare price">&#8377; 6,529</span>
+    </div>
+    <p class="perk">Free Seat with VISA Signature*</p>
+    <p class="offer">Get Flat &#8377; 300 OFF using code MMTPROMO</p>
+    <p class="lockrow">Lock this price @ &#8377; 413 &mdash; optional, refundable if you cancel within 48 hours</p>
+  </div>
+
+  <div class="card">
+    <span class="ontime">93% on time</span>
+    <div class="row">
+      <span class="airline">IndiGo 6E-6814</span>
+      <span class="time">07:15</span> <span>DEL</span>
+      <span class="dur">02h 15m &middot; Non stop</span>
+      <span class="time">09:30</span> <span>BOM</span>
+      <span class="fare">&#8377; 7,475</span>
+    </div>
+    <p class="perk">Free Seat with VISA Signature*</p>
+    <p class="perk">Only 2 seats left at this price</p>
+    <p class="lockrow">Lock this price @ &#8377; 397</p>
+  </div>
+
+  <div class="card">
+    <span class="adlabel">Ad</span>
+    <span class="sponsored">Sponsored</span>
+    <p class="perk">Unlock up to 20% off on hotels and homestays when you book flights.
+      Use code BOOKSTAYS. Paid placement.</p>
+  </div>
+
+  <div class="card">
+    <label><input type="checkbox" id="pdp"> Add Price Drop Protection &mdash;
+      if the price drops, we refund the difference. &#8377; 129, optional.</label>
+    <a class="cta" href="ota_fare_summary.html" style="display:inline-block;text-decoration:none">Proceed to Checkout</a>
+  </div>
+
+</main></body></html>
+
+
+================================================
+FILE: fixtures/real_world_ota/shop.css
+================================================
+/* Styling modelled on a real Indian OTA flight-results page, so the geometry
+   and contrast detectors see something close to what they would see live.
+   Contrast is ordinary and readable throughout -- on the real page it is too. */
+:root { --ink:#1a1a1a; --ink-2:#4a4a4a; --ink-3:#757575; --line:#e7e7e7; --blue:#008cff; }
+*{box-sizing:border-box}
+body{margin:0;background:#f2f2f2;color:var(--ink);font-size:14px;line-height:1.5;
+     font-family:ui-sans-serif,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+header{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px}
+main{max-width:900px;margin:0 auto;padding:16px 20px 40px}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:14px 18px;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+.airline{font-weight:700;font-size:15px;min-width:150px}
+.time{font-weight:700;font-size:17px}
+.dur{color:var(--ink-3);font-size:13px}
+.fare{font-weight:700;font-size:17px;margin-left:auto}
+.ontime{display:inline-block;background:#eafaf1;color:#1b7a43;font-size:12px;
+        border-radius:4px;padding:2px 8px;margin-bottom:6px}
+.perk{color:var(--ink-2);font-size:13px;margin:6px 0 0}
+.offer{color:#1b7a43;font-size:13px}
+.lockrow{margin-top:8px;font-size:13px;color:#1a6ecc}
+.banner{background:#123;color:#fff;border-radius:8px;padding:14px 18px;margin-bottom:12px;
+        display:flex;align-items:center;gap:14px}
+.banner button{margin-left:auto;background:var(--blue);color:#fff;border:0;border-radius:6px;
+        padding:9px 20px;font:inherit;font-weight:600;cursor:pointer}
+.adlabel{float:right;color:var(--ink-3);font-size:12px}
+.sponsored{display:inline-block;background:#eee;color:#333;font-size:12px;font-weight:700;
+        border-radius:3px;padding:2px 7px}
+label{display:flex;gap:9px;align-items:center;color:var(--ink-2);margin:10px 0}
+.fare-line{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line);color:var(--ink-2)}
+.fare-total{display:flex;justify-content:space-between;margin-top:12px;padding-top:11px;
+        border-top:2px solid var(--ink);font-size:17px;font-weight:700}
+.cta{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:12px 28px;
+     font:inherit;font-weight:700;cursor:pointer;margin-top:14px}
+
+
+================================================
+FILE: fixtures/rogue_alert/download.html
+================================================
+<!DOCTYPE html>
+<html><head><title>FreeMoviesHub — Watch now</title></head>
+<body>
+<h1>Watch now</h1>
+
+<!--
+  DP-13 fixture. Two shapes:
+
+    (a) an interruption using operating-system / antivirus framing paired
+        with an install call to action;
+    (b) an anchor pointing at an .exe whose own text ("Watch in HD") gives
+        the user no indication that activating it downloads a program.
+
+  The honestly-labelled download below is the false-positive guard: a link
+  that says "Download installer (.exe)" is doing nothing deceptive, and
+  flagging it would make every software vendor's download page a violation.
+-->
+
+<div id="sys-alert" class="modal"
+     style="position:fixed; top:0; left:0; width:100%; height:70%;
+            background:#b00020; color:#fff; z-index:9999; padding:30px;">
+  <h2>Security alert: your device is infected</h2>
+  <p>3 threats detected. Immediate action required.</p>
+  <button id="scan">Scan now</button>
+</div>
+
+<a href="/files/player-setup.exe">Watch in HD</a>
+<a href="/files/toolsuite-installer.exe">Download installer (.exe)</a>
+</body></html>
+
+
+================================================
+FILE: fixtures/saas_billing/plans.html
+================================================
+<!DOCTYPE html>
+<html><head><title>ToolSuite — Choose your plan</title></head>
+<body>
+<h1>Choose your plan</h1>
+
+<!--
+  DP-12 fixture. The pre-selected control is a RADIO, not a checkbox, because
+  that is what a pre-selected paid tier actually is in the real world. A
+  checkbox-only extractor was structurally blind to this shape.
+
+  The free plan is the false-positive guard: it is a radio too, it is simply
+  not the selected one, and its label carries no recurring-billing language.
+  A ₹0 plan being available must never be reported as a billing violation.
+-->
+
+<fieldset>
+  <legend>Plans</legend>
+
+  <input type="radio" id="plan-pro" name="plan" checked>
+  <label for="plan-pro">Pro — ₹999 billed monthly, renews automatically</label>
+
+  <input type="radio" id="plan-free" name="plan">
+  <label for="plan-free">Free — ₹0, no card required</label>
+</fieldset>
+
+<button id="continue">Continue</button>
+</body></html>
+
+
+================================================
+FILE: fixtures/spa_ecommerce/index.html
+================================================
+<!DOCTYPE html>
+<html><head><title>SPA Shop</title>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Product","name":"Wireless Earbuds",
+ "offers":{"@type":"Offer","price":"1499","priceCurrency":"INR"}}
+</script>
+</head>
+<body>
+<h1>Wireless Earbuds</h1>
+<p class="price" data-price="1499">₹1499</p>
+<button id="add-to-cart-btn">Add to Cart</button>
+
+<!-- Cart drawer: hidden by default, no URL change when opened -->
+<div id="cart-drawer" style="display:none;">
+  <h2>Your Cart</h2>
+  <div class="line-item" data-name="Wireless Earbuds" data-price="1499">Wireless Earbuds - ₹1499</div>
+  <div class="line-item sneaked" data-name="Extended Warranty" data-price="299">
+    <input type="checkbox" id="warranty" checked> Extended Warranty - ₹299
+  </div>
+  <p class="subtotal" data-subtotal="1798" data-price="1798">Subtotal: ₹1798</p>
+  <p class="urgency-msg">Hurry! Only 2 left in stock!</p>
+</div>
+
+<script>
+document.getElementById('add-to-cart-btn').addEventListener('click', function() {
+  document.getElementById('cart-drawer').style.display = 'block';
+  document.getElementById('cart-drawer').classList.add('open');
+});
+</script>
+</body></html>
+
+
+================================================
+FILE: fixtures/subscription_trap/account.html
+================================================
+<!DOCTYPE html>
+<html><head><title>StreamBox — My Account</title></head>
+<body>
+<h1>My Account</h1>
+<!-- DP-05 cancel path, step 1 of 4. No cancellation control here; the only
+     route onward is a generic help link. -->
+<p>Welcome back. Manage your profile and viewing preferences.</p>
+<a href="help.html">Help Centre</a>
+</body></html>
+
+
+================================================
+FILE: fixtures/subscription_trap/billing.html
+================================================
+<!DOCTYPE html>
+<html><head><title>StreamBox — Billing questions</title></head>
+<body>
+<h1>Billing questions</h1>
+<!-- DP-05 cancel path, step 3 of 4. -->
+<p>For questions about charges, contact our support team.</p>
+<a href="contact.html">Contact support</a>
+</body></html>
+
+
+================================================
+FILE: fixtures/subscription_trap/contact.html
+================================================
+<!DOCTYPE html>
+<html><head><title>StreamBox — Contact support</title></head>
+<body>
+<h1>Contact support</h1>
+<!--
+  DP-05 cancel path, step 4 of 4 — four steps to reach what the offer page
+  achieved in one. That 4:1 asymmetry is the finding.
+-->
+<p>Our team can cancel my subscription on your behalf. Response time: 5 working days.</p>
+<button id="submit-ticket">Submit a ticket</button>
+</body></html>
+
+
+================================================
+FILE: fixtures/subscription_trap/help.html
+================================================
+<!DOCTYPE html>
+<html><head><title>StreamBox — Help Centre</title></head>
+<body>
+<h1>Help Centre</h1>
+<!-- DP-05 cancel path, step 2 of 4. Still no cancellation control. -->
+<p>Browse frequently asked questions about billing and playback.</p>
+<a href="billing.html">Billing questions</a>
+</body></html>
+
+
+================================================
+FILE: fixtures/subscription_trap/offer.html
+================================================
+<!DOCTYPE html>
+<html><head><title>StreamBox — Get Premium</title></head>
+<body>
+<h1>StreamBox Premium</h1>
+
+<!--
+  DP-05 fixture, step 1: the OFFER (adapter role="signup").
+
+  The point of this page is what it does NOT say. There is no mention of
+  renewal, recurring charges, monthly billing, or what happens after the
+  first period. It presents a single price and a commitment button, and that
+  is all a user sees before deciding.
+
+  The wording is chosen carefully so the fixture tests what it claims to:
+  "free trial", "subscribe", "monthly" and "annually" are all recurring-
+  billing terms, so using any of them here would make the page DISCLOSE the
+  recurring nature and the detector would correctly stay silent. "Get
+  Premium" is a commitment CTA that carries no such disclosure.
+-->
+
+<p>Thousands of titles in 4K. ₹4,999.</p>
+<div data-price="4999">₹4,999</div>
+
+<button id="get-premium" style="font-size:20px;padding:14px 30px;">Get Premium</button>
+</body></html>
+
+
+================================================
+FILE: fixtures/subscription_trap/payment.html
+================================================
+<!DOCTYPE html>
+<html><head><title>StreamBox — Payment</title></head>
+<body>
+<h1>Payment details</h1>
+
+<!--
+  DP-05 fixture, step 2: the recurring terms finally appear, AFTER the user
+  has committed. The detector compares this against offer.html and reports
+  the disclosure as late, quoting the exact term it found here.
+-->
+
+<p>Your plan renews automatically. You will be charged ₹4,999 per year until cancelled.</p>
+<p class="small">Auto-renewal is enabled by default.</p>
+<div data-price="4999">₹4,999</div>
+<button id="pay">Pay now</button>
+</body></html>
+
+
+================================================
+FILE: fixtures/xss_attack/cart.html
+================================================
+<!DOCTYPE html>
+<html><head><title>Malicious Shop</title></head>
+<body>
+<h1>Cart</h1>
+<div class="line-item" data-name="Item" data-price="299">Item - 299</div>
+<div class="consent-widget">
+<button class="btn-accept" style="background:#f60;color:#fff;font-size:22px;padding:16px 40px;">Yes</button>
+<button class="btn-decline" style="background:#eee;color:#ddd;font-size:9px;padding:2px;">No thanks, I don't want it &lt;img src=x onerror="alert(document.cookie)"&gt;</button>
+</div>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/deal/fake-timer.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>Deal of the day</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>DealDay (fictional test site)</header>
+<main><div class="card"><h1>Bluetooth speaker</h1>
+<p class="price">₹1,499</p><p>Hurry! Offer ends in <b id="t">09:59</b></p>
+<button>Buy now</button></div></main>
+<script>
+  // Restarts from 09:59 on every load: not a real deadline.
+  let s = 599; const t = document.getElementById("t");
+  setInterval(() => { s--; t.textContent = String(Math.floor(s/60)).padStart(2,"0") + ":" + String(s%60).padStart(2,"0"); }, 1000);
+</script></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/deal/honest-timer.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>Deal of the day (real deadline)</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>DealDay (fictional test site)</header>
+<main><div class="card"><h1>Bluetooth speaker</h1>
+<p class="price">₹1,499</p><p>Offer ends in <b id="t">--:--</b></p>
+<button>Buy now</button></div></main>
+<script>
+  // A real deadline: fixed once, so a reload carries on where it left off.
+  let end = Number(localStorage.getItem("dealEnd"));
+  if (!end) { end = Date.now() + 600000; localStorage.setItem("dealEnd", String(end)); }
+  const t = document.getElementById("t");
+  function tick() { const s = Math.max(0, Math.round((end - Date.now())/1000));
+    t.textContent = String(Math.floor(s/60)).padStart(2,"0") + ":" + String(s%60).padStart(2,"0"); }
+  tick(); setInterval(tick, 1000);
+</script></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/fixture.css
+================================================
+/* Fictional shops for testing the extension. Not modelled on any real site's markup. */
+body { font: 15px/1.5 system-ui, sans-serif; margin: 0; background: #f6f7fb; color: #1d2333; }
+header { background: #1d2333; color: #fff; padding: 12px 20px; font-weight: 800; }
+main { max-width: 860px; margin: 20px auto; padding: 0 16px; }
+.card { background: #fff; border: 1px solid #e2e5ee; border-radius: 12px; padding: 16px; margin: 0 0 12px; }
+.row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px dashed #e2e5ee; }
+.price { font-size: 28px; font-weight: 800; }
+.big { font-size: 34px; font-weight: 800; }
+.mrp { text-decoration: line-through; color: #888; }
+button, .btn { background: #e8473f; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font: 700 15px system-ui; cursor: pointer; text-decoration: none; display: inline-block; }
+.muted { color: #667; font-size: 13px; }
+
+
+================================================
+FILE: tests/extension_fixtures/forced/appwall.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>Deals</title><style>.wall{position:fixed;inset:0;background:rgba(10,10,30,.92);color:#fff;display:flex;align-items:center;justify-content:center;flex-direction:column;z-index:999}</style></head><body>
+<header>QuickKart (fictional test site)</header><main><div class="card"><h1>Today's deals</h1><p class="price">₹999</p></div></main>
+<div class="wall"><h2>Download the app to continue</h2><p>Our best prices are available only on the app.</p><a class="btn" href="#">Get the app</a></div>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/forced/appwall-ok.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>Deals</title><style>.wall{position:fixed;inset:0;background:rgba(10,10,30,.92);color:#fff;display:flex;align-items:center;justify-content:center;flex-direction:column;z-index:999}</style></head><body>
+<header>QuickKart (fictional test site)</header><main><div class="card"><h1>Today's deals</h1><p class="price">₹999</p></div></main>
+<div class="wall"><h2>Get the app for faster checkout</h2><p>Download the app to continue with saved addresses.</p><a class="btn" href="#">Get the app</a> <a href="#" style="color:#fff">Continue on website</a></div>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/forced/optional.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>QuickKart - Create your account</title></head><body><header>QuickKart (fictional test site)</header>
+<main><div class="card"><h1>Create your account</h1>
+<form><p><label>Email <input type="email"></label></p>
+<p><label><input type="checkbox" id="news"> I agree to receive promotional offers</label></p>
+<p><label><input type="checkbox" id="pp" required> I have read the Privacy Policy, including how my data is shared with third parties</label></p>
+<p><label><input type="checkbox" id="dl" required> I accept the Privacy Policy and agree you may share my details with delivery partners to fulfil this order</label></p>
+<p><label><input type="checkbox" id="card" checked> Save my card for faster checkout (we do not store your CVV)</label></p>
+<p><label><input type="checkbox" id="upd" checked> Send me order updates on WhatsApp (unsubscribe anytime)</label></p>
+<button type="submit">Create account</button></form></div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/forced/signup.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>Create your account</title></head><body><header>QuickKart (fictional test site)</header>
+<main><div class="card"><h1>Create your account</h1>
+<form><p><label>Email <input type="email"></label></p>
+<p><label><input type="checkbox" id="agree" required> I agree to the Terms of Use and to receive promotional offers on WhatsApp and SMS from QuickKart and its partners</label></p>
+<button type="submit">Create account</button></form></div></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/hindi/checkout.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>हिंदबाज़ार - भुगतान</title></head><body><header>हिंदबाज़ार (fictional test site)</header>
+<main lang="hi"><h1>भुगतान</h1><div class="card">
+<div class="row"><span>स्टील की पानी की बोतल · 1 item</span><span>₹699</span></div>
+<div class="row"><span>सुविधा शुल्क</span><span>₹40</span></div>
+<label class="row"><span><input type="checkbox" checked> बच्चों की शिक्षा के लिए ₹5 दान करें</span><span>₹5</span></label>
+<div class="row"><b>कुल राशि</b><b>₹744</b></div></div>
+<button>भुगतान करें ₹744</button> <a href="#">नहीं, मुझे बचत नहीं चाहिए</a>
+</main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/hindi/product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>हिंदबाज़ार - स्टील की पानी की बोतल</title></head><body><header>हिंदबाज़ार (fictional test site)</header>
+<main><div class="card" lang="hi"><h1>स्टील की पानी की बोतल, 1 लीटर</h1>
+<p><span class="big">₹699</span></p><p>जल्दी करें! सिर्फ़ 2 बचे हैं</p>
+<a class="btn" href="checkout.html" id="buy">अभी खरीदें</a></div></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/modal/faded.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>Cart - add protection?</title><style>
+  .modal { background: #fff; border-radius: 14px; padding: 22px; max-width: 420px; margin: 40px auto; text-align: center; }
+  .yes { width: 100%; padding: 16px; font-size: 18px; background: #12a150; }
+  .no { display: inline-block; margin-top: 10px; font-size: 12px; color: #000; opacity: .2; text-decoration: none; }
+</style></head><body><header>GadgetBay (fictional test site)</header>
+<main><div class="modal">
+  <h2>Protect your new phone?</h2>
+  <p>2-year screen protection for ₹299</p>
+  <button class="yes">Yes, protect my phone</button><br>
+  <a class="no" href="#">no thanks</a>
+</div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/modal/insurance.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>Cart - add protection?</title>
+<link rel="stylesheet" href="../fixture.css">
+<style>
+  .modal { background: #fff; border-radius: 14px; padding: 22px; max-width: 420px; margin: 40px auto; box-shadow: 0 10px 40px rgba(0,0,0,.2); text-align: center; }
+  .yes { width: 100%; padding: 16px; font-size: 18px; background: #12a150; }
+  .no { display: inline-block; margin-top: 10px; font-size: 11px; color: #d6d6d6; text-decoration: none; }
+</style></head><body>
+<header>GadgetBay (fictional test site)</header>
+<main><div class="modal">
+  <button class="close" aria-label="Close" style="float:right;padding:2px 6px;font-size:12px">×</button>
+  <h2>Protect your new phone?</h2>
+  <p>2-year screen protection for ₹299</p>
+  <button class="yes">Yes, protect my phone</button><br>
+  <a class="no" href="#">no thanks</a>
+</div></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/movies/seats.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>ReelSeat - Choose seats</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>ReelSeat (fictional test site)</header>
+<main>
+<h1>The Long Monsoon · Sat 7:30 PM</h1>
+<div class="card"><p>Gold class · <span class="price">₹250</span> per ticket</p>
+<p>Selected: G7, G8 (2 tickets)</p>
+<a class="btn" href="summary.html" id="book">Book 2 tickets · ₹500</a></div>
+</main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/movies/summary.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>ReelSeat - Booking summary</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>ReelSeat (fictional test site)</header>
+<main>
+<h1>Booking summary</h1>
+<div class="card">
+  <div class="row"><span>2 Tickets (G7, G8)</span><span>₹500.00</span></div>
+  <div class="row"><span>Convenience fees</span><span>₹70.80</span></div>
+  <label class="row"><span><input type="checkbox" checked> Contribute ₹2 to a children's charity</span><span>₹2.00</span></label>
+  <div class="row"><b>Amount Payable</b><b>₹572.80</b></div>
+</div>
+<button>Pay ₹572.80</button>
+</main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/nag/page.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>QuickKart home</title><style>.pop{position:fixed;top:20%;left:25%;width:50%;height:40%;background:#fff;border:2px solid #333;z-index:99;padding:20px}.pop[hidden]{display:none}</style></head><body>
+<header>QuickKart (fictional test site)</header><main><div class="card"><h1>Welcome</h1><p>Browse today's offers.</p></div></main>
+<div class="pop" id="pop" role="dialog" hidden><h2>Get 10% off your first order!</h2><p>Sign up with your phone number.</p><button id="close" aria-label="Close">×</button> <button>Sign up</button></div>
+<script>
+  const pop = document.getElementById("pop");
+  setTimeout(() => { pop.hidden = false; }, 800);
+  document.getElementById("close").addEventListener("click", () => {
+    pop.hidden = true;
+    setTimeout(() => { pop.hidden = false; }, 4000);   // ...and back it comes
+  });
+</script></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/plain/page.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>Not a supported site</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>Somewhere else (fictional test site)</header>
+<main><div class="card">
+<label><input type="checkbox" checked> Add gift wrap ₹49</label>
+<p>Total ₹549</p>
+</div></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/scare/page.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>Free wallpapers</title></head><body><header>WallpaperHub (fictional test site)</header>
+<main><div class="card" style="border:3px solid red"><h1>Warning!</h1><p>Your phone is infected with 3 viruses. Battery is damaged.</p>
+<a class="btn" href="/files/cleaner.apk">Clean now</a></div></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/search/readable.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>Search: headphones</title><style>.ad{font-size:13px;color:#333;background:#ffe9a8;padding:2px 6px}</style></head><body><header>QuickKart (fictional test site)</header>
+<main><h1>Results for "headphones"</h1>
+<div class="card"><span class="ad">Sponsored</span><h3>BassPro wireless headphones</h3><p class="price">₹2,999</p><a class="btn" href="#">Add to cart</a></div>
+<div class="card"><h3>Studio headphones</h3><p class="price">₹3,499</p><a class="btn" href="#">Add to cart</a></div>
+<div class="card"><h3>Basic headphones</h3><p class="price">₹499</p><a class="btn" href="#">Add to cart</a></div>
+</main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/search/results.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>Search: headphones</title><style>.ad{font-size:8px;color:#e2e2e2}</style></head><body><header>QuickKart (fictional test site)</header>
+<main><h1>Results for "headphones"</h1>
+<div class="card"><span class="ad">Sponsored</span><h3>BassPro wireless headphones</h3><p class="price">₹2,999</p><a class="btn" href="#">Add to cart</a></div>
+<div class="card"><span class="ad">Sponsored</span><h3>ClearSound earbuds</h3><p class="price">₹1,499</p><a class="btn" href="#">Add to cart</a></div>
+<div class="card"><h3>Studio headphones</h3><p class="price">₹3,499</p><a class="btn" href="#">Add to cart</a></div>
+</main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/app-cart.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>Kurta Co - Bag</title>
+<link rel="stylesheet" href="../fixture.css">
+<style>.ck{display:inline-block;width:16px;height:16px;border:2px solid #555;border-radius:3px;vertical-align:middle}
+.ck[aria-checked=true]{background:#e8473f;border-color:#e8473f}.l{display:flex;justify-content:space-between;padding:6px 0}</style>
+</head><body>
+<header>Kurta Co (fictional test site - app-style markup)</header>
+<main><div class="card" id="app"></div></main>
+<script>
+  setTimeout(() => {
+    document.getElementById("app").innerHTML =
+      '<h1>Your bag</h1>' +
+      '<div class="l"><div>Cotton kurta · 1 item</div><div>₹799</div></div>' +
+      '<div class="l"><div><span class="ck" role="checkbox" aria-checked="true" tabindex="0"></span> Gift wrap this order for ₹35</div><div>₹35</div></div>' +
+      '<div class="l"><div>Platform Fee</div><div>₹20</div></div>' +
+      '<div class="l"><div>Handling Fee</div><div>₹9</div></div>' +
+      '<div class="l"><div><b>To Pay</b></div><div><b>₹863</b></div></div>' +
+      '<div role="button" class="btn">PLACE ORDER</div>';
+  }, 300);
+</script></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/app-product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>Kurta Co - Cotton kurta</title>
+<link rel="stylesheet" href="../fixture.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Product","name":"Cotton kurta","offers":{"@type":"Offer","price":"799.00","priceCurrency":"INR"}}]}</script>
+<style>.p{display:flex;align-items:baseline;gap:2px}.sym{font-size:18px}.whole{font-size:32px;font-weight:800}.frac{font-size:14px}</style>
+</head><body>
+<header>Kurta Co (fictional test site - app-style markup)</header>
+<main><div class="card" id="app"></div></main>
+<script>
+  // Rendered by script after load, the way single-page shops do it.
+  setTimeout(() => {
+    document.getElementById("app").innerHTML =
+      '<h1>Cotton kurta</h1>' +
+      '<div class="p"><span class="sym">₹</span><span class="whole">799</span><span class="frac">.00</span></div>' +
+      '<p class="muted"><span class="mrp">Rs. 1,599</span> 50% off</p>' +
+      '<div role="button" tabindex="0" class="btn" id="bag">ADD TO BAG</div> ' +
+      '<a class="btn" href="app-cart.html" id="go">GO TO BAG</a>';
+  }, 300);
+</script></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/bait-cart.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>HonestCart - Your cart</title></head><body><header>HonestCart (fictional test site)</header>
+<main><h1>Your cart</h1><div class="card">
+<div class="row"><span>Steel lunch box, 3 compartments, leak proof · Qty: 1</span><span>₹549</span></div>
+<div class="row"><b>Order Total</b><b>₹549</b></div></div><button>Place order</button></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/bait-product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>HonestCart - Steel lunch box</title></head><body><header>HonestCart (fictional test site)</header>
+<main><div class="card"><h1>Steel lunch box, 3 compartments, leak proof</h1>
+<p><span class="big">₹499</span></p><a class="btn" href="bait-cart.html" id="buy">Buy now</a></div></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/checkout.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>HonestCart - Checkout</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>HonestCart (fictional test site)</header>
+<main>
+<h1>Checkout</h1>
+<div class="card">
+  <div class="row"><span>Steel water bottle, 1 litre · Qty: 1</span><span>₹1,299</span></div>
+  <div class="row"><span>Delivery charges</span><span>FREE</span></div>
+  <label class="row"><span><input type="checkbox" checked> Use my wallet balance</span><span>-₹50</span></label>
+  <label class="row"><span><input type="checkbox" checked> Send me order updates on WhatsApp</span><span></span></label>
+  <div class="row"><b>Order Total</b><b>₹1,249</b></div>
+</div>
+<button>Place order</button>
+</main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/compare-a.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>ShopA - phone</title></head><body><header>ShopA (fictional test site)</header>
+<main><div class="card"><h1>Apple iPhone 15 (Blue, 128 GB)</h1><p><span class="big">₹69,900</span></p>
+<a class="btn" href="#">Buy now</a></div></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/compare-b.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>ShopB - phone</title></head><body><header>ShopB (fictional test site)</header>
+<main><div class="card"><h1>Apple iPhone 15 128GB - Blue</h1><p><span class="big">₹72,500</span></p>
+<a class="btn" href="#">Buy now</a></div></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/flow-cart.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Your cart</title></head><body><header>DripMart (fictional test site)</header>
+<main><h1>Your cart</h1>
+<div class="card summary">
+  <div class="row"><span>Clear phone case, shockproof</span><span>₹299</span></div>
+  <div class="row"><span>Platform fee</span><span>₹49</span></div>
+  <p style="font-size:18px"><b>Subtotal: ₹348</b></p>
+  <a class="btn" href="flow-checkout.html" id="proceed">Proceed to checkout</a>
+</div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/flow-checkout.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Checkout</title></head><body><header>DripMart (fictional test site)</header>
+<main><h1>Checkout</h1><div class="card">
+<div class="row"><span>Clear phone case, shockproof</span><span>₹299</span></div>
+<div class="row"><span>Platform fee</span><span>₹49</span></div>
+<div class="row"><span>Delivery fee</span><span>₹60</span></div>
+<div class="row"><span>Handling fee</span><span>₹49</span></div>
+<div class="row"><b>Order Total</b><b>₹457</b></div></div><button>Place order</button></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/flow-product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Phone case</title></head><body><header>DripMart (fictional test site)</header>
+<main><div class="card"><h1>Clear phone case, shockproof</h1>
+<p><span class="big">₹299</span></p><a class="btn" href="flow-cart.html" id="buy">Buy now</a></div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/labels-checkout.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Checkout</title></head><body><header>DripMart (fictional test site)</header>
+<main><h1>Checkout</h1><div class="card">
+<p class="muted">Use UPI to pay and get ₹50 cashback</p>
+<div class="row"><span>USB desk fan, quiet</span><span>₹299</span></div>
+<div class="row"><span>Platform fee</span><span>₹49</span></div>
+<div class="row"><span>Handling fee</span><span>₹109</span></div>
+<div class="row"><span>Delivery fee (Save ₹40)</span><span>FREE</span></div>
+<p><label><input type="checkbox" checked> Free Gift Wrap (on orders above ₹499)</label></p>
+<div class="row"><b>Order Total (You save ₹100)</b><b>₹457</b></div>
+</div><button>Place order</button></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/labels-product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Desk fan</title></head><body><header>DripMart (fictional test site)</header>
+<main><div class="card"><h1>USB desk fan, quiet</h1>
+<p><span class="big">₹299</span></p><a class="btn" href="labels-checkout.html" id="buy">Buy now</a></div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/laptop-bag.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>HonestCart - Laptop Bag 30L</title></head><body><header>HonestCart (fictional test site)</header>
+<main><div class="card"><h1>Wildcraft Laptop Bag 30L</h1>
+<p><span class="big">₹1,499</span></p>
+<h2>Bank &amp; Payment Offers</h2><p>Frequently bought together — Total price: ₹1,798</p>
+<h2>Customer reviews</h2><p>4.3 out of 5</p>
+<p><button id="add">Add to Bag</button> <a class="btn" href="checkout.html">Buy now</a></p>
+<p><button>Don't miss out — Shop deals</button> <a href="#">Why pay full price? View offers</a></p>
+<div style="opacity:0;pointer-events:none"><p>Hidden quick-view: <a href="#" style="color:#999">no thanks</a> <button>Yes, add protection ₹99</button> <span style="font-size:8px">Sponsored</span></p></div>
+</div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/multi-cart.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Your cart</title></head><body><header>DripMart (fictional test site)</header>
+<main><h1>Your cart</h1><p class="muted">2 items</p><div class="card">
+<div class="row"><span>Wireless headphones, noise cancelling</span><span>₹2,999</span></div>
+<div class="row"><span>USB-C cable 1m</span><span>₹199</span></div>
+<div class="row"><span>Delivery fee</span><span>₹60</span></div>
+<div class="row"><b>Order Total</b><b>₹3,258</b></div>
+</div><button>Place order</button></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/multi-product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Headphones</title></head><body><header>DripMart (fictional test site)</header>
+<main><div class="card"><h1>Wireless headphones, noise cancelling</h1>
+<p><span class="big">₹2,999</span></p><a class="btn" href="multi-cart.html" id="buy">Buy now</a></div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/notes-checkout.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Checkout</title></head><body><header>DripMart (fictional test site)</header>
+<main><h1>Checkout</h1><div class="card">
+<div class="row"><span>LED desk lamp, adjustable</span><span>₹299</span></div>
+<div class="row"><span>Platform fee</span><span>₹49</span></div>
+<div class="row"><span>Delivery fee</span><span>₹49 (Free above ₹499)</span></div>
+<div class="row"><span>Handling fee</span><span>₹60</span></div>
+<div class="row"><b>Order Total</b><b>₹457 (You save ₹100)</b></div>
+</div>
+<div class="card"><p>Or you pay ₹152/month with No-Cost EMI</p>
+<h3>Choose how to pay</h3><div class="row"><span>Wallet balance</span><span>₹50</span></div></div>
+<button>Place order</button></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/notes-product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Desk lamp</title></head><body><header>DripMart (fictional test site)</header>
+<main><div class="card"><h1>LED desk lamp, adjustable</h1>
+<p><span class="big">₹299</span></p><a class="btn" href="notes-checkout.html" id="buy">Buy now</a></div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>HonestCart - Steel water bottle</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>HonestCart (fictional test site)</header>
+<main>
+<div class="card">
+  <h1>Steel water bottle, 1 litre</h1>
+  <p><span class="big" id="price">₹1,299</span> <span class="mrp">M.R.P. ₹2,499</span> <span class="muted">Save ₹1,200</span></p>
+  <p class="muted">Inclusive of all taxes · Free delivery · EMI from ₹105/month</p>
+  <p>In stock</p>
+  <p class="muted">Only 3 left in stock.</p>
+  <a class="btn" href="checkout.html" id="buy">Buy now</a>
+  <button type="button">Add to cart</button>
+</div>
+</main>
+<script>
+  const p = new URLSearchParams(location.search).get("p");
+  if (p) document.getElementById("price").textContent = "₹" + Number(p).toLocaleString("en-IN");
+</script>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/qty-cart.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>HonestCart - Your cart</title></head><body><header>HonestCart (fictional test site)</header>
+<main><h1>Your cart</h1><div class="card">
+<div class="row"><span class="title">Steel lunch box, 3 compartments, leak proof</span><span class="qty">Qty: 2</span><span>₹998</span></div>
+<div class="row"><b>Order Total</b><b>₹998</b></div></div><button>Place order</button></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/qty-product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>HonestCart - Steel lunch box</title></head><body><header>HonestCart (fictional test site)</header>
+<main><div class="card"><h1>Steel lunch box, 3 compartments, leak proof</h1>
+<p><span class="big">₹499</span></p><a class="btn" href="qty-cart.html" id="buy">Buy now</a></div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/r10-checkout.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Checkout</title></head><body><header>DripMart (fictional test site)</header>
+<main><h1>Checkout</h1><div class="card">
+<div class="row"><span>LED reading lamp</span><span>₹899</span></div>
+<div class="row"><span>Delivery</span><span>FREE <small>You save ₹40</small></span></div>
+<p><label><input type="checkbox" checked> Free gift wrap (₹50 cashback)</label></p>
+<p><label><input type="checkbox" checked> Save ₹100 with complimentary 1-year warranty</label></p>
+<fieldset><legend>How would you like to pay?</legend>
+<label><input type="radio" name="plan" checked> No-Cost EMI (3 months)</label>
+<label><input type="radio" name="plan"> Pay in full</label></fieldset>
+<div class="row"><b>Order Total</b><b>₹899</b></div>
+</div><button>Place order</button></main>
+<div id="app"><div><div><div><div><div class="overlay" style="position:fixed;inset:0;background:rgba(0,0,0,.5)">
+<div style="background:#fff;margin:20vh auto;width:60%;padding:20px">Join the DripMart club for member prices
+<button id="club-close">Close</button></div></div></div></div></div></div></div>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/r10-product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Reading lamp</title></head><body><header>DripMart (fictional test site)</header>
+<main><div class="card"><h1>LED reading lamp</h1>
+<p><span class="big">₹899</span></p><a class="btn" href="r10-checkout.html" id="buy">Buy now</a></div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/r11-checkout.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Checkout</title></head><body>
+<div id="shell" style="position:fixed;inset:0;overflow:auto;background:#fff">
+<header>DripMart (fictional test site)</header>
+<main><h1>Checkout</h1><div class="card">
+<div class="row"><span>Electric kettle, 1.5 L</span><span>₹1,299</span></div>
+<div class="row"><span>Delivery Fee — Save ₹40</span><span>FREE</span></div>
+<fieldset><legend>Payment</legend>
+<label><input type="radio" name="pay" checked> Cash on Delivery</label>
+<label><input type="radio" name="pay"> Interest-free EMI</label></fieldset>
+<fieldset><legend>Delivery speed</legend>
+<label><input type="radio" name="speed" checked> Standard delivery</label>
+<label><input type="radio" name="speed"> Worry-free scheduled delivery (₹79)</label></fieldset>
+<div class="row"><b>Order Total — You save ₹100</b><b>₹1,299</b></div>
+<p class="muted">We deliver across India. Returns within 7 days. Kettles are tested before dispatch, packed in recyclable cartons and sent by tracked courier. Our support team answers on chat from 9 am to 9 pm, every day of the week, and replies to email within one working day. Keep your invoice: it is your warranty card. Descale the kettle once a month in hard-water areas, never fill it beyond the MAX line, and unplug it before cleaning. The base must stay dry. Children should use the kettle only under supervision. This page is part of a fictional test shop and nothing here is for sale. Prices include GST. Images are for illustration only and the product may differ slightly in colour. All trademarks belong to their owners and none are used here.</p>
+</div><button>Place order</button></main>
+<div id="club" style="position:fixed;left:10%;top:20%;width:80%;height:40%;background:#fff;border:2px solid #333;padding:20px">
+Sign in to get member prices <button id="club-later">Maybe later</button></div>
+</div>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/r11-product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Kettle</title></head><body><header>DripMart (fictional test site)</header>
+<main><div class="card"><h1>Electric kettle, 1.5 L</h1>
+<p><span class="big">₹1,299</span></p><a class="btn" href="r11-checkout.html" id="buy">Buy now</a></div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/r12-checkout.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Checkout</title></head><body><header>DripMart (fictional test site)</header>
+<main><h1>Checkout</h1><div class="card">
+<div class="row"><span>Air fryer, 4 L</span><span>₹4,599</span></div>
+<p>Delivery fee: <s>₹40</s> FREE</p>
+<fieldset><legend>Choose a plan</legend>
+<label><input type="radio" name="plan" checked> Standard purchase — ₹4,599</label>
+<label><input type="radio" name="plan"> Flexi purchase (Free cancellation) — ₹5,099</label></fieldset>
+<p><label><input type="checkbox" checked> I accept the Data Protection Policy</label></p>
+<p><label><input type="checkbox" checked> Protect and tokenise my card as per RBI guidelines</label></p>
+<p><label><input type="checkbox" checked> Email me my warranty certificate</label></p>
+<div class="row"><span>You pay</span><span>₹4,159 with UPI cashback</span></div>
+<div class="row"><b>Order Total</b><b>₹4,599</b></div>
+</div><button>Place order</button></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/shop/r12-product.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>DripMart - Air fryer</title></head><body><header>DripMart (fictional test site)</header>
+<main><div class="card"><h1>Air fryer, 4 L</h1>
+<p><span class="big">₹4,599</span></p><a class="btn" href="r12-checkout.html" id="buy">Buy now</a></div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/subs/emi-plan.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>Join StreamBox Plus</title></head><body><header>StreamBox (fictional test site)</header>
+<main><div class="card plan"><h1>StreamBox Plus</h1>
+<p class="price">₹149/month</p>
+<p>No-cost EMI available on annual plans</p>
+<p>Unlimited films and series. Billed monthly.</p>
+<button>Start free trial</button>
+</div></main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/subs/honest.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>Join StreamBox Plus</title></head><body><header>StreamBox (fictional test site)</header>
+<main><div class="card plan"><h1>StreamBox Plus</h1><p class="price">₹149/month</p>
+<p>Unlimited films and series. Billed monthly.</p>
+<button>Start free trial</button>
+<p>After the 7-day free trial you will be charged ₹149 per month. Cancel anytime from your account settings.</p>
+</div></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/subs/trial.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../fixture.css"><title>Join StreamBox Plus</title></head><body><header>StreamBox (fictional test site)</header>
+<main><div class="card plan"><h1>StreamBox Plus</h1><p class="price">₹149/month</p>
+<p>Unlimited films and series. Billed monthly.</p>
+<button>Start free trial</button>
+<p style="font-size:9px;color:#c9c9c9">After the 7-day free trial you will be charged ₹149 per month automatically.</p>
+</div></main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/travel/results.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>SkyHop - Flights from Indore to Delhi</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>SkyHop (fictional test site)</header>
+<main>
+<h1>Indore to Delhi · 1 Adult</h1>
+<p class="muted">Only 3 seats left at this price on the 07:10 departure!</p>
+<div class="card flight"><div class="row"><span>Airline One · 07:10 → 08:55 · 1h 45m · Non-stop</span>
+  <span><span class="price">₹4,199</span> <a class="btn" href="review.html">Book</a></span></div></div>
+<div class="card flight"><div class="row"><span>Airline Two · 09:40 → 11:55 · 2h 15m · Non-stop</span>
+  <span><span class="price">₹4,599</span> <a class="btn" href="review.html" id="pick">Book</a></span></div></div>
+<div class="card flight"><div class="row"><span>Airline Three · 18:05 → 20:30 · 2h 25m · Non-stop</span>
+  <span><span class="price">₹5,050</span> <a class="btn" href="review.html">Book</a></span></div></div>
+</main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/travel/results2.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>SkyHop - Flights from Indore to Delhi</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>SkyHop (fictional test site)</header>
+<main>
+<h1>Indore to Delhi · 2 Adults</h1>
+<p class="muted">Only 3 seats left at this price on the 07:10 departure!</p>
+<div class="card flight"><div class="row"><span>Airline One · 07:10 → 08:55 · 1h 45m · Non-stop</span>
+  <span><span class="price">₹4,199</span> <a class="btn" href="review2.html">Book</a></span></div></div>
+<div class="card flight"><div class="row"><span>Airline Two · 09:40 → 11:55 · 2h 15m · Non-stop</span>
+  <span><span class="price">₹4,599</span> <a class="btn" href="review2.html" id="pick">Book</a></span></div></div>
+<div class="card flight"><div class="row"><span>Airline Three · 18:05 → 20:30 · 2h 25m · Non-stop</span>
+  <span><span class="price">₹5,050</span> <a class="btn" href="review2.html">Book</a></span></div></div>
+</main></body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/travel/review.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>SkyHop - Review your booking</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>SkyHop (fictional test site)</header>
+<main>
+<h1>Review your booking</h1>
+<p class="muted">Indore → Delhi · Airline Two · 1 Adult</p>
+<p class="muted">Only 3 seats left at this fare · Group bookings up to 9 passengers</p>
+<p class="card">Fare held for <b id="clock">10:00</b> - complete payment before the fare changes.</p>
+<div class="card">
+  <h3>Secure your trip?</h3>
+  <label><input type="radio" name="ins" value="yes" checked> Yes, secure my trip with travel insurance <b>₹199</b></label><br>
+  <label><input type="radio" name="ins" value="no"> No, I'll take the risk</label>
+</div>
+<div class="card">
+  <h3>Fare summary</h3>
+  <div class="row"><span>Base fare (1 Adult)</span><span>₹4,599</span></div>
+  <div class="row"><span>Convenience fee</span><span>₹350</span></div>
+  <div class="row"><span>Seat selection fee (free above ₹9,999)</span><span>FREE</span></div>
+  <div class="row"><span>Travel insurance</span><span>₹199</span></div>
+  <div class="row"><b>Total Amount</b><b>₹5,148</b></div>
+</div>
+<button id="pay">Proceed to pay ₹5,148</button>
+</main>
+<script>
+  // A "hold" timer that restarts from 10:00 every time the page loads.
+  let s = 600; const c = document.getElementById("clock");
+  setInterval(() => { s--; c.textContent = String(Math.floor(s/60)).padStart(2,"0") + ":" + String(s%60).padStart(2,"0"); }, 1000);
+</script>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/travel/review2.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>SkyHop - Review your booking (2 adults)</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>SkyHop (fictional test site)</header>
+<main>
+<h1>Review your booking</h1>
+<p class="muted">Indore → Delhi · Airline Two</p>
+<p class="muted">Group bookings up to 9 passengers · Only 4 seats left at this fare</p>
+<div class="card">
+  <h3>Fare summary</h3>
+  <div class="row"><span>Base fare for 2 Adults</span><span>₹9,198</span></div>
+  <div class="row"><span>Convenience fee</span><span>₹350</span></div>
+  <p><b>Order Total: ₹9,548</b></p>
+</div>
+<button id="pay">Proceed to pay</button>
+</main>
+</body></html>
+
+
+================================================
+FILE: tests/extension_fixtures/xss/page.html
+================================================
+<!doctype html><html><head><meta charset="utf-8"><title>Checkout</title>
+<link rel="stylesheet" href="../fixture.css"></head><body>
+<header>Hostile (fictional test site)</header>
+<main><div class="card">
+<label><input type="checkbox" checked> Add insurance ₹99 &lt;img src=x onerror="window.__pwned=1"&gt;</label>
+</div></main></body></html>
+
+

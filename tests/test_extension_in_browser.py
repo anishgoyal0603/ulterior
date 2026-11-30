@@ -567,6 +567,19 @@ def test_fare_tiers_acknowledgements_struck_fees_and_split_offers(ctx, fresh, si
     assert "DP-02" not in codes(r) and "DP-08" not in codes(r), r["findings"]
 
 
+def test_struck_label_prices_value_notes_preferences_and_tax_notes(ctx, fresh, site):
+    """Thirteenth review: "Gift wrap: <s>₹49</s> FREE", "(₹49 value)",
+    "Add GSTIN", "address book", "gift message" and "(no fee)" are not paid
+    extras; "₹457 <small>incl. ₹82 GST</small>" is a ₹457 total."""
+    fresh.goto(f"{site}/shop/r13-product.html")
+    results_for(ctx, "r13-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/r13-checkout.html")
+    r = results_for(ctx, "r13-checkout.html", want=lambda r: r.get("total"))
+    assert r["total"]["value"] == "₹457", r.get("total")
+    assert "DP-02" not in codes(r) and "DP-08" not in codes(r), r["findings"]
+
+
 def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):
     fresh.goto(f"{site}/shop/multi-product.html")
     results_for(ctx, "multi-product.html", want=lambda r: r.get("page") == "product")

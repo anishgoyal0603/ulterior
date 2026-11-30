@@ -109,7 +109,10 @@ DECLINE_CHOICE_RE = re.compile(
 # what a control charges; kept in step with WORTH_RE / THRESHOLD_CLAUSE_RE /
 # SAVING_CLAUSE_RE / BENEFIT_CAP_RE in extension/src/detect.js.
 _MONEY = r"(?:[₹$€£]|\brs\.?|\binr)\s*[\d,]+(?:\.\d+)?"
-WORTH_RE = re.compile(r"\b(?:worth|valued\s+at|mrp)\s*" + _MONEY, re.IGNORECASE)
+# "worth ₹99", "valued at ₹99" -- and the same written after the figure:
+# "Free Priority Shipping (₹49 value)", "Complimentary Gift (₹99 worth)".
+WORTH_RE = re.compile(r"\b(?:worth|valued\s+at|mrp)\s*" + _MONEY + r"|" + _MONEY + r"\s*(?:worth|value)\b",
+                      re.IGNORECASE)
 BENEFIT_CAP = (r"(?:\bcover(?:age)?\s*(?:of|up\s*to|upto|worth|for)?|\bsum\s+insured\s*(?:of)?|"
                r"\binsured\s+(?:for|up\s*to|upto)|\bup\s*to|\bupto)\s*" + _MONEY)
 NON_CHARGE_AMOUNT_RE = re.compile(
@@ -157,12 +160,20 @@ def charges_something(label: str) -> bool:
 # card as per RBI guidelines", "Email me my warranty certificate").
 NON_CHARGE_ACK_RE = re.compile(
     r"\b(privacy|data\s+protection|polic(?:y|ies)|tokeni[sz]\w*|rbi|save\s+(?:my\s+|this\s+)?card|"
-    r"e-?mail\s+me|send\s+me|receipt|certificate|invoice|preferences?)\b", re.IGNORECASE)
+    r"e-?mail\s+me|send\s+me|receipt|certificate|invoice|preferences?|"
+    # GST details, the address book, a free-text gift note.
+    r"gstin|gst\s+(?:details|number|no\.?)|address\s+book|saved\s+address(?:es)?|gift\s+(?:message|note|card\s+message))\b",
+    re.IGNORECASE)
 
 # With no price on the label, only these are unambiguously a paid extra.
 # "Protect", "warranty", "cover", "premium", "priority" alone are too broad.
+# Not bare "add" / "include": "Add GSTIN for tax credit", "Add this address
+# to my address book" and "Include gift message" add nothing to the bill.
+# Only "add/include" with the extra it adds.
 UNPRICED_ADDON_RE = re.compile(
-    r"\b(add|add[\s-]?on|include|donat(?:e|ion)|contribut(?:e|ion)|charity|tip|round\s+up|insur(?:e|ance)|"
+    r"\b((?:add|include)\s+(?:this\s+|an?\s+|the\s+|my\s+)?(?:\w+[\s-]+){0,2}"
+    r"(?:extra|protection|warranty|insurance|cover|gift\s*wrap(?:ping)?|tip|donation|membership|plan|add[\s-]?on)"
+    r"|add[\s-]?on|donat(?:e|ion)|contribut(?:e|ion)|charity|tip|round\s+up|insur(?:e|ance)|"
     r"gift\s*wrap|extended\s+warranty|protection\s+plan|membership|travel\s+insurance)\b"
     r"|बीमा|दान|सहयोग\s*राशि", re.IGNORECASE)
 

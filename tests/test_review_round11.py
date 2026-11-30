@@ -265,7 +265,7 @@ def test_dpaf_findings_are_reported_once_across_spa_steps():
 def test_front_end_fixes_are_in_place():
     detect = (ROOT / "extension" / "src" / "detect.js").read_text(encoding="utf-8")
     assert "(?<!interest )(?<!hassle )" in detect and "BENEFIT_CAP_RE" in detect
-    assert '.replace(/\\([^)]*\\)/g, " ")\n      .replace(SAVING_CLAUSE_RE, " "));' in detect
+    assert '.replace(/\\([^)]*\\)/g, " ")\n      .replace(SAVING_CLAUSE_RE, " ")' in detect
     assert "function beginScan()" in detect and 'fast(el).length <= 900' in detect
     content = (ROOT / "extension" / "src" / "content.js").read_text(encoding="utf-8")
     assert "function leftTheScannedPage()" in content and "D.beginScan();" in content

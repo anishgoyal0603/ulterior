@@ -353,5 +353,16 @@ test("unpriced acknowledgements are not paid extras; real ones are", () => {
   for (const l of ["Add travel insurance", "Donate ₹10 to charity", "Gift wrap this order"]) assert.strictEqual(charge(l), true, l);
 });
 
+// --- thirteenth code review (November 2026) ---------------------------------
+test("checkout preferences are not paid extras; named extras are", () => {
+  const charge = (l) => C.UNPRICED_ADDON_RE.test(l) && C.UNPRICED_ADDON_RE.test(l.replace(C.NON_CHARGE_ACK_RE, " "));
+  for (const l of ["Add GSTIN for tax credit", "Add this address to my address book", "Include gift message"]) {
+    assert.strictEqual(charge(l), false, l);
+  }
+  for (const l of ["Add travel insurance", "Add an extended warranty", "Include a tip for the rider"]) {
+    assert.strictEqual(charge(l), true, l);
+  }
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

@@ -186,6 +186,10 @@
     if (!results) {
       $("results").hidden = true;
       $("not-scanned").hidden = false;
+      // The results were cleared (another page of an app, a new site): the
+      // Scan button is usable again. It stayed disabled on "Scanning…".
+      $("scan").disabled = false;
+      $("scan").textContent = "Scan this page";
       return;
     }
     $("not-scanned").hidden = true;

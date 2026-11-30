@@ -89,7 +89,12 @@ _STATES_A_TOTAL = re.compile(
 # "Subtotal" is the price before fees. Taking it as the total made DP-08 blind
 # to exactly the checkouts it exists for: Subtotal ₹299, Delivery ₹49,
 # Total ₹348 -> "total" 299, no difference, no finding.
-_SUBTOTAL = re.compile(r"\b(sub[\s-]?total|item(s)? total|cart total|bag total)\b", re.IGNORECASE)
+# "Total Base Fare ₹4,599" over "Airline Taxes ₹650" and "Subtotal ₹5,249"
+# is a component, not the amount payable: ranked with the subtotals, so it
+# is used only when the page states no real total.
+_SUBTOTAL = re.compile(r"\b(sub[\s-]?total|item(s)? total|cart total|bag total|"
+                       r"total\s+(?:base\s+fare|fare|item\s+price|items?\s+value|product\s+price|ticket\s+price|"
+                       r"cart\s+value|mrp\s+value))\b", re.IGNORECASE)
 _FINAL_TOTAL = re.compile(
     r"\b(grand total|order total|total amount|total payable|amount payable|net payable|"
     r"you pay|to pay|payable|total)\b", re.IGNORECASE)
@@ -376,6 +381,23 @@ def _is_an_order_breakdown(first: "PageState", last: "PageState") -> bool:
 
 
 def _named_as_a_charge(name: str, text: str) -> bool:
+    """As _named_as_a_charge_exactly, also under the row's shorter name.
+
+    "Delivery ₹49" on the product page discloses the checkout's "Delivery
+    Charges ₹49"; "Platform Fee ₹20" discloses "Platform Fees ₹20". Matching
+    the literal name only reported both as hidden charges."""
+    if _named_as_a_charge_exactly(name, text):
+        return True
+    lowered = (name or "").strip().lower()
+    stem = re.sub(r"\s+(?:fees?|charges?|surcharges?)$", "", lowered)
+    variants = []
+    if stem and stem != lowered:
+        variants.append(stem)
+        variants += [stem + " fee", stem + " fees", stem + " charge", stem + " charges"]
+    return any(v != lowered and _named_as_a_charge_exactly(v, text) for v in variants)
+
+
+def _named_as_a_charge_exactly(name: str, text: str) -> bool:
     """Was this fee named on the first page as something the shopper pays?
 
     Whole words only, and a mention preceded by "free" / "no" does not count:
@@ -531,6 +553,26 @@ def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
         # Two ways a shop can have disclosed the increase, either sufficient:
         #   * every added line item is named on the first page, or
         #   * the first page states the final total itself.
+        # Several products in the basket ("Wireless Headphones ₹2,999" and a
+        # "USB-C Cable ₹199" added on the way): the second product is not a
+        # charge the first page hid. Only fee rows can be undisclosed, and the
+        # comparison is with what the products cost together. (The extension
+        # holds DP-08 back the same way when it counts several items.)
+        # A paid extra ("Order Protection Insurance ₹49", "Gift wrap") is a
+        # charge, not a second product: it stays undisclosed if it was hidden.
+        def _is_charge_row(li):
+            name = li.get("name") or ""
+            return bool(_FEE_WORDS.search(name) or PAID_ADDON_RE.search(name))
+        goods = None
+        product_rows = [li for li in last.line_items if (li.get("price") or 0) > 0 and not _is_charge_row(li)]
+        if qty == 1 and len(product_rows) >= 2:
+            goods = round(sum(li["price"] for li in product_rows), 2)
+            undisclosed = [li for li in undisclosed if _is_charge_row(li)]
+            # The products are itemised, so only rounding is tolerated here.
+            if final_total - goods < 1:
+                return violations
+            hidden = round(final_total - goods, 2)
+
         if not undisclosed:
             return violations
 
@@ -545,13 +587,14 @@ def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
             evidence={
                 "evidence_tier": PROVABLE,
                 "disclosed_price": first.price, "final_total": final_total,
-                "hidden_amount": hidden, "quantity": qty,
+                "hidden_amount": hidden, "quantity": qty, "products_total": goods,
                 "undisclosed_line_items": [li["name"] for li in undisclosed],
             },
             layer=1,
             explanation=(f"Price disclosed at '{first.step_name}' was "
                          f"{format_money(first.price, cur)}"
                          + (f" each ({format_money(base, cur)} for {qty})" if qty > 1 else "")
+                         + (f" (the products in the basket come to {format_money(goods, cur)})" if goods else "")
                          + f", but the final total at "
                          f"'{last.step_name}' is {format_money(final_total, cur)} -- "
                          f"{format_money(hidden, cur)} in charges were not shown upfront."),
@@ -608,7 +651,8 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                     amount = positive[0]      # its price, not the saving before it
                 elif priced != label:
                     amount = 0.0
-                if not positive and (amount == 0 or re.search(r"\b(free|complimentary|included|no\s+charge)\b",
+                if not positive and (amount == 0 or re.search(r"\b(free|complimentary|included|no\s+charges?|"
+                                                                r"no\s+fees?|no\s+(?:extra\s+)?cost|at\s+no\s+cost)\b",
                                                                 label, re.IGNORECASE)):
                     continue
                 # A credit: the minus TOUCHES the currency ("-₹50"), or opens

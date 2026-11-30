@@ -211,7 +211,7 @@ def test_stale_wording_is_gone():
 
 def test_front_end_fixes_are_in_place():
     detect = (ROOT / "extension" / "src" / "detect.js").read_text(encoding="utf-8")
-    assert "!C.parseAmounts(nonChargeStripped(t)).some((a) => a.value > 0)" in detect
+    assert "!C.parseAmounts(nonChargeStripped(labelTextFor(p, true))).some((a) => a.value > 0)" in detect
     assert "C.UNPRICED_ADDON_RE.test(label)" in detect and "function unstruckText(el)" in detect
     assert 'el.querySelector("main, header, [role=main]")' in detect
     assert "upi|wallet|bank|card|scan|qr|instant|effective|offer|coupon)\\b/i\n              .test(row" in detect
