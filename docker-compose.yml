@@ -118,6 +118,11 @@ services:
       context: .
       dockerfile: Dockerfile
     command: python -m app.worker
+    # Chromium: a real /dev/shm (Docker's 64 MB default crashes tabs on
+    # full-page screenshots) and an init process that reaps exited browser
+    # processes (python as PID 1 left them as zombies).
+    init: true
+    shm_size: "1gb"
     # The image's HEALTHCHECK asks the web server for /healthz. A worker runs
     # no web server, so it would be marked unhealthy after 40 s and could be
     # restarted mid-audit by an orchestrator. Its health is the job

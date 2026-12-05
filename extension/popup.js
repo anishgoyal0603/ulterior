@@ -239,12 +239,14 @@
     settings = Object.assign({}, DEFAULTS, got.settings || {});
     // Reporting needs the browser permission too; if it was removed in the
     // browser's settings, the switch follows.
-    if (settings.report || settings.community) {
-      let has = false;
-      try { has = await ext.permissions.contains(REPORT_PERMISSION); } catch (e) { has = false; }
-      settings.report = settings.report && has;
-      settings.community = settings.community && has;
-    }
+    // On Firefox each switch also needs its own data-collection grant
+    // ("websiteContent" for reports, "browsingActivity" for community).
+    const holds = async (data) => {
+      const want = IS_FIREFOX ? Object.assign({ data_collection: data }, REPORT_PERMISSION) : REPORT_PERMISSION;
+      try { return await ext.permissions.contains(want); } catch (e) { return false; }
+    };
+    if (settings.report) settings.report = await holds(["websiteContent"]);
+    if (settings.community) settings.community = await holds(["browsingActivity"]);
     $("opt-overlay").checked = !!settings.overlay;
     $("opt-history").checked = !!settings.history;
     $("opt-pricecheck").checked = !!settings.priceCheck;
@@ -272,6 +274,10 @@
       settings[name] = granted;
     } else {
       settings[name] = false;
+      // Firefox: give back this switch's own data-collection grant at once.
+      if (IS_FIREFOX) {
+        try { await ext.permissions.remove({ data_collection: firefoxData }); } catch (e) { /* not held */ }
+      }
       if (!settings.report && !settings.community) {
         try { await ext.permissions.remove(REPORT_PERMISSION); } catch (e) { /* already gone */ }
       }

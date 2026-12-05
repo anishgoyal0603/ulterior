@@ -463,5 +463,35 @@ test("a credit on an unpriced box is not a paid add-on", () => {
   assert.ok(!src.includes("C.parseAmounts(label).some((a) => a.value === 0)"));
 });
 
+// --- seventeenth code review (December 2026) --------------------------------
+test("room capacity, scarcity and live viewers are not this order's count", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "extension", "src", "detect.js"), "utf8");
+  const nb = eval(src.match(/const NOT_BEFORE = (\/.*\/i);/)[1]);
+  const na = eval(src.match(/const NOT_AFTER = (\/.*\/i);/)[1]);
+  for (const before of ["Deluxe Room (Sleeps ", "Last ", "Serves ", "Fits "]) assert.ok(nb.test(before), before);
+  for (const after of [" are viewing this", " at this fare", " found this helpful", " booked today"]) {
+    assert.ok(na.test(after), after);
+  }
+  assert.ok(!nb.test("Base fare for ") && !na.test(") x ₹500"));
+});
+
+test("a split price is put back together after a currency sign only", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "extension", "src", "detect.js"), "utf8");
+  const body = src.slice(src.indexOf("function joinSplitPrice"), src.indexOf("function textOf"));
+  const joinSplitPrice = eval("(" + body + ")");
+  assert.strictEqual(joinSplitPrice("₹ 70 .80"), "₹ 70.80");
+  assert.strictEqual(joinSplitPrice("₹ 1, 299"), "₹ 1,299");
+  assert.deepStrictEqual(C.parseAmounts(joinSplitPrice("₹ 1,23, 456 .50")).map((a) => a.value), [123456.5]);
+  assert.strictEqual(joinSplitPrice("Sizes 1, 299"), "Sizes 1, 299");
+  assert.ok(src.includes("inline|inline-block|inline-flex|inline-grid|contents"));
+});
+
+test("a ticked opt-out is not a pre-selected add-on", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "extension", "src", "detect.js"), "utf8");
+  const fn = src.slice(src.indexOf("function preselectedFindings"), src.indexOf("function trickWordingFindings"));
+  assert.ok(fn.includes("if (C.isOptOutLabel(label)) return;"));
+  assert.ok(C.isOptOutLabel("Do not add Travel Insurance ₹199"));
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

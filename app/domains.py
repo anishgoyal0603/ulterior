@@ -28,9 +28,12 @@ TXT_PREFIX = "ulterior-verify="
 
 
 def normalise(domain: str) -> str:
-    d = (domain or "").strip().lower().rstrip(".")
+    d = (domain or "").strip().lower()
     if "://" in d:
         d = urlsplit(d).hostname or ""
+    # After urlsplit: "https://shop.example.com./" has hostname
+    # "shop.example.com." and stripping first left that dot in place.
+    d = d.rstrip(".")
     if d.startswith("www."):
         d = d[4:]
     return d
@@ -103,19 +106,34 @@ def _http_token(domain: str) -> str:
     ips = sorted({i[4][0] for i in infos}, key=lambda ip: (":" in ip, ip))
     if not ips or any(_is_private_or_reserved(ip) for ip in ips):
         raise UnsafeURLError(f"'{domain}' resolves to a private/internal address -- not fetched.")
+    import time
     context = ssl.create_default_context()
     last_error = None
-    for pinned in ips:
+    # At most 4 addresses and 15 seconds in all: a zone listing twenty
+    # black-holed addresses held a request thread for 200 s.
+    deadline = time.monotonic() + 15
+    for pinned in ips[:4]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.5:
+            break
+
         class _Pinned(http.client.HTTPSConnection):
             def connect(self, _ip=pinned):
                 raw = socket.create_connection((_ip, 443), timeout=self.timeout)
-                self.sock = context.wrap_socket(raw, server_hostname=domain)
+                try:
+                    self.sock = context.wrap_socket(raw, server_hostname=domain)
+                except BaseException:
+                    raw.close()     # a failed TLS handshake must not leak the socket
+                    raise
 
-        conn = _Pinned(domain, 443, timeout=10, context=context)
+        conn = _Pinned(domain, 443, timeout=min(10, remaining), context=context)
         try:
             conn.request("GET", WELL_KNOWN_PATH, headers={"User-Agent": "Ulterior-domain-verification/1.0",
                                                           "Host": domain})
             resp = conn.getresponse()
+        except ssl.SSLCertVerificationError:
+            conn.close()
+            raise                   # the certificate is wrong for every address
         except (OSError, http.client.HTTPException) as e:
             last_error = e          # this address did not answer: try the next
             conn.close()

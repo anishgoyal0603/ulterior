@@ -328,7 +328,13 @@ def _stated_total(state: "PageState") -> Optional[float]:
         if _PAY_HEADING.search(line) and amount is None:
             continue          # "Choose how to pay": a heading, not a total
         if (amount is None and i + 1 < len(lines) and _STANDALONE_AMOUNT.match(lines[i + 1])
-                and not _is_instalment(lines[i + 1])):
+                and not _is_instalment(lines[i + 1])
+                # "You pay\n₹4,300 (with UPI cashback)": the offer is in the
+                # amount's own line, and it is an offer price, not the total.
+                and not (re.search(r"\b(?:you|to)\s+pay\b", label, re.IGNORECASE)
+                         and not re.search(r"\b(?:total|payable)\b", label, re.IGNORECASE)
+                         and _PAYMENT_OFFER.search(lines[i + 1]))
+                and not _PAY_OFFER_NOTE.search(lines[i + 1])):
             # <div><span>Total</span><span>₹457</span></div> renders as two
             # lines: the label on one, the amount on the next. The next line
             # must be ONLY an amount: "Choose how to pay" over "Wallet balance
@@ -435,7 +441,7 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         if re.search(r"\b(free|no|zero|waived)\b[^.\n]*$|(?<![\d.])0(?:\.0+)?\s*%\s*$", before):
             continue
         # ...and after: "Convenience fee: 0%", "Convenience fee (0%)".
-        if re.match(r"(\s+(fees?|charges?))?\s*(?:is|are)?[\s:\-–—(]*0(?:\.0+)?\s*%", after):
+        if re.match(r"([ \t]+(fees?|charges?))?[ \t]*(?:is|are)?[ \t:\-–—(]*0(?:\.0+)?[ \t]*%", after):
             continue
         # "Inclusive of all delivery charges", "Including convenience fee",
         # "₹0 delivery fee": the charge is said to be nothing extra.
@@ -453,7 +459,10 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         if re.search(r"\b(cash\s+on|pay\s+on|estimated|standard|express|fast|same[\s-]?day|next[\s-]?day)\s+$", before):
             first_clause = re.split(r"[\n;|•·]|(?<!\brs)\.(?!\d)", after, maxsplit=1)[0]
             # The price may come first: "₹49 standard delivery".
-            price_before = re.search(_POSITIVE_MONEY.pattern + r"\s*(?:for\s+)?(?:\w+\s+)?$", before, re.IGNORECASE)
+            # On the SAME line: "₹299\nStandard delivery" is the product's
+            # price above a delivery line, not the delivery's price.
+            price_before = re.search(_POSITIVE_MONEY.pattern + r"[ \t]*(?:for[ \t]+)?(?:\w+[ \t]+)?\Z", before,
+                                     re.IGNORECASE)
             if not _CHARGE_NOUN.search(name) and not _POSITIVE_MONEY.search(first_clause) and not price_before:
                 continue
         if re.match(r"\s+(by|in|on|within|date|time|address|available|options?|details|status|tracking)\b", after):
@@ -462,13 +471,17 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         # charge is nothing.
         # A struck-out price before the word ("Delivery Fee: <s>₹40</s> FREE"
         # renders as "Delivery Fee: ₹40 FREE") is still free.
-        if re.match(r"(\s+(fees?|charges?))?\s*(?:is|are)?[\s:\-–—(]*"
+        # All on the same line (no newline), and "free" on its own: "Delivery
+        # Fee: ₹40\nFree returns" and "₹40 — Free returns" are a ₹40 fee
+        # next to a returns policy, and reading them as "free delivery"
+        # reported an honest, disclosed fee as drip pricing.
+        if re.match(r"([ \t]+(fees?|charges?))?[ \t]*(?:is|are)?[ \t:\-–—(]*"
                     # ...with a dash, a bracket or ₹0 after it: "₹40 — FREE",
                     # "₹40 (FREE)", "₹40 ₹0".
-                    r"(?:(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?[\s\-–—(]+"
-                    r"(?=free|nil|waived|(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,])))?"
-                    r"(free|nil|waived|included|inclusive|"
-                    r"(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,]))", after):
+                    r"(?:(?:[₹$€£]|rs\.?|inr)[ \t]*[\d,]+(?:\.\d+)?[ \t\-–—(]+"
+                    r"(?=(?:free|nil|waived)\b|(?:[₹$€£]|rs\.?|inr)[ \t]*0+(?:\.0+)?(?![\d.,])))?"
+                    r"((?:free|nil|waived|included|inclusive)\b" + _NOT_FREE_NOUN + r"|"
+                    r"(?:[₹$€£]|rs\.?|inr)[ \t]*0+(?:\.0+)?(?![\d.,]))", after):
             continue
         # A name that is itself a charge ("Convenience fee", "GST") is
         # disclosed by being named. A bare word ("Delivery") is only a charge
@@ -486,15 +499,19 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
                         r"(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", " ", clause)
         if (_POSITIVE_MONEY.search(clause)
                 # ...or one tier word between: "₹49 standard delivery".
-                or re.search(_POSITIVE_MONEY.pattern + r"\s*(?:for\s+|towards\s+)?"
-                             r"(?:(?:standard|express|fast|regular|normal|home)\s+)?$", before, re.IGNORECASE)
-                or re.match(r"\s*(\s(fees?|charges?|cost|extra|additional|applicable|chargeable)\b|\s*[:\-–]?\s*\+)", after)
-                or re.search(r"(\+|\b(plus|extra|additional|applicable))\s*$", before)):
+                # Same line only (see price_before above).
+                or re.search(_POSITIVE_MONEY.pattern + r"[ \t]*(?:for[ \t]+|towards[ \t]+)?"
+                             r"(?:(?:standard|express|fast|regular|normal|home)[ \t]+)?\Z", before, re.IGNORECASE)
+                or re.match(r"[ \t]*([ \t](fees?|charges?|cost|extra|additional|applicable|chargeable)\b|[ \t]*[:\-–]?[ \t]*\+)", after)
+                or re.search(r"(\+|\b(plus|extra|additional|applicable))[ \t]*\Z", before)):
             return True
     return False
 
 
 _CHARGE_NOUN = re.compile(r"\b(fees?|charges?|tax(es)?|gst|surcharges?|cess)\b", re.IGNORECASE)
+# "Free" that describes something else, not the fee: "Free returns".
+_NOT_FREE_NOUN = (r"(?![ \t]+(?:returns?|replacements?|exchanges?|trials?|gifts?|cancell?ations?|emis?|"
+                  r"warrant(?:y|ies)|install\w*|delivery|shipping|samples?|wrapping)\b)")
 _POSITIVE_MONEY = re.compile(r"(?:[₹$€£]|\brs\.?|\binr)\s*(?:[1-9][\d,]*(?:\.\d+)?|0\.\d*[1-9])", re.IGNORECASE)
 
 
@@ -679,6 +696,12 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                             if li["price"] > 0 and (li.get("name") or "").strip()}
         for cb in state.checkboxes:
             if cb.is_prechecked:
+                # A ticked OPT-OUT ("Do not add Travel Insurance ₹199") buys
+                # nothing while ticked; it is trick wording (DP-11), not an
+                # add-on. Reporting both contradicted the label.
+                from .layer3_language import _is_opt_out_label
+                if _is_opt_out_label(cb.label_text):
+                    continue
                 # A pre-ticked RECURRING commitment belongs to DP-12 (SaaS
                 # Billing), not here. Without this guard a single pre-selected
                 # annual plan would be reported twice -- once as basket
@@ -709,9 +732,14 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                 # A credit: the minus TOUCHES the currency ("-₹50"), or opens
                 # the text / a bracket ("- ₹50", "(- ₹50)"). A dash used as
                 # punctuation ("Carry Bag - ₹15") is not a minus.
-                if re.search(r"(?:^|[\s(])[-\u2212](?=[₹$€£]|rs\.?\s?\d|inr)|(?:^|\()\s*[-\u2212]\s+(?=[₹$€£]|rs|inr)",
-                             label.strip(), re.IGNORECASE):
-                    amount = None
+                # With no positive price, a credit is not an add-on at all
+                # ("Membership rebate -₹50" fell through to the unpriced-add-on
+                # words and was PROVABLE DP-02). With a price, a credit beside
+                # it ("Gift Box ₹199 (-₹50 promo)") leaves the price alone.
+                if not positive and re.search(
+                        r"(?:^|[\s(])[-\u2212](?=[₹$€£]|rs\.?\s?\d|inr)|(?:^|\()\s*[-\u2212]\s+(?=[₹$€£]|rs|inr)",
+                        label.strip(), re.IGNORECASE):
+                    continue
                 is_paid_addon = bool(PAID_ADDON_RE.search(label)) and (amount or 0) > 0
                 # Pre-ticked to GIVE something (wallet balance, cashback, a
                 # coupon) or to record a preference: not an added charge --

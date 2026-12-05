@@ -425,11 +425,13 @@ password, so no rotation is needed — but do not reuse that string as one.
   audited sites can contain session data — `.gitignore` excludes
   `*.har` and the evidence directories.
 
-### What is in place (version 2.4)
+### What is in place (version 2.17 and later)
 
-- **API keys, per organisation.** Every audit route needs a key; a key sees
-  only its own organisation's audits (`API_KEYS=org:key`). Admin keys are
-  separate and required in production.
+- **API keys, per organisation, stored hashed.** Every audit route needs a
+  key; a key has one organisation and one role (member, org_admin,
+  superadmin) and sees only its own organisation's audits. Keys are made and
+  revoked with `python -m scripts.manage_keys` (`docs/operations.md`);
+  `API_KEYS` is only for migrating an older deployment.
 - **Rate limits** per client address (read from the right end of
   `X-Forwarded-For` behind a proxy), with smaller budgets for audits,
   deletes, PDF reports and evidence checks.
@@ -441,7 +443,9 @@ password, so no rotation is needed — but do not reuse that string as one.
 ### Still to do before customers run audits themselves
 
 - Customer login (passwords, sessions) and a self-service dashboard.
-- Running the browser worker in its own network, verified on staging.
+- Re-running `scripts/verify_isolation.py` on the real staging host and
+  keeping the report (the compose network isolation itself is in place
+  since 2.17 -- see `docs/security/SECURE_STAGING.md`).
 - Blurring personal data inside screenshots (text is already redacted).
 
 ## Architecture

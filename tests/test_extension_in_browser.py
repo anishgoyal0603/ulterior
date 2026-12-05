@@ -648,6 +648,21 @@ def test_split_span_prices_rebates_and_complimentary_plans(ctx, fresh, site):
     assert not {"DP-02", "DP-12"} & set(codes(r)), r["findings"]
 
 
+def test_inline_block_and_flex_split_prices_and_a_ticked_opt_out(ctx, fresh, site):
+    """Seventeenth review: inline-block and flex split prices ("₹" "70"
+    ".80") are one price; a ticked "Do not add Travel Insurance ₹199" is
+    trick wording (DP-11), not a paid add-on (DP-02)."""
+    fresh.goto(f"{site}/shop/r17-product.html")
+    results_for(ctx, "r17-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/r17-checkout.html")
+    r = results_for(ctx, "r17-checkout.html", want=lambda r: r.get("total") and r.get("fees"))
+    assert r["total"]["value"] == "₹527.80", r.get("total")
+    assert any(f["value"] == "₹70.80" for f in r.get("fees", [])), r.get("fees")
+    assert "DP-02" not in codes(r), r["findings"]
+    assert "DP-11" in codes(r), r["findings"]
+
+
 def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):
     fresh.goto(f"{site}/shop/multi-product.html")
     results_for(ctx, "multi-product.html", want=lambda r: r.get("page") == "product")

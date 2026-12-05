@@ -191,7 +191,12 @@ def active_key_count(max_age: float = 30.0) -> int:
             return _count_cache["n"]
     try:
         with SessionLocal() as db:
-            n = db.query(ApiKey).filter(ApiKey.revoked_at.is_(None)).count()
+            # Expired keys are not usable: they must not let production start.
+            now = _utcnow()
+            n = (db.query(ApiKey)
+                 .filter(ApiKey.revoked_at.is_(None),
+                         ApiKey.expires_at.is_(None) | (ApiKey.expires_at > now))
+                 .count())
     except Exception:
         n = 0
     with _count_lock:

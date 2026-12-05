@@ -123,6 +123,11 @@ CANCEL_ROUTE_TERMS = [
     r"\bmanage (my )?(subscription|plan|membership|billing)\b",
     r"\bunsubscribe\b", r"\bend (my )?(subscription|membership|trial)\b",
     r"\bturn off auto[\s-]?renew\b",
+    # The usual way an honest plan page says it (as CANCEL_INFO_RE in the
+    # extension): "Cancel anytime from your account settings".
+    r"\bcancel\s+(anytime|any\s+time|at\s+any\s+time|online|in\s+(one|1)\s+click|"
+    r"from\s+(your\s+)?(account|settings|profile))\b",
+    r"\bhow\s+to\s+cancel\b",
 ]
 
 
@@ -769,6 +774,11 @@ def detect_saas_billing(trace: FunnelTrace) -> List[Violation]:
         for control in state.checkboxes:
             if not control.is_prechecked:
                 continue
+            # A ticked opt-out ("Do not auto-renew my Pro plan") is DP-11
+            # trick wording, not a plan opted into.
+            from .layer3_language import _is_opt_out_label
+            if _is_opt_out_label(control.label_text):
+                continue
             matched = _matches_any(control.label_text, RECURRING_BILLING_TERMS)
             if not matched or not is_recurring_label(control.label_text):
                 continue          # no billing words, or an EMI/instalment option
@@ -787,6 +797,12 @@ def detect_saas_billing(trace: FunnelTrace) -> List[Violation]:
             positive = positive_amounts(priced)
             if positive:
                 amount = positive[0]
+            elif _MONEY_FIGURE_RE.search(priced):
+                # A figure left after removing values/savings that is not a
+                # positive price: ₹0, or a deduction ("Monthly membership
+                # rebate -₹50 (save ₹50)"). Checked BEFORE the branch below,
+                # which used to treat that label as an unpriced plan.
+                continue
             elif priced != label:
                 # Its only figures are a value, threshold, saving or cap:
                 # judged as an unpriced box ("Auto-renew my Pro membership

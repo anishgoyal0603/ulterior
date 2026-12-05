@@ -41,6 +41,15 @@
     return ((el && el.textContent) || "").normalize("NFC").replace(/\s+/g, " ").trim();
   }
 
+  /** Put a price split over several elements back together. Flex items
+   *  and inline-blocks come out of innerText as "₹ 70 .80" or "₹ 1, 299",
+   *  which parsed as ₹70 and ₹1. Only after a currency sign. */
+  function joinSplitPrice(t) {
+    return String(t || "")
+      .replace(/((?:₹|(?<![A-Za-z])rs\.?|(?<![A-Za-z])inr)\s*\d{1,3}(?:,\d{2,3})*,)\s+(\d{2,3})(?![\d,])/gi, "$1$2")
+      .replace(/((?:₹|(?<![A-Za-z])rs\.?|(?<![A-Za-z])inr)\s*[\d,]*\d)\s+(\.\d{1,2})(?!\d)/gi, "$1$2");
+  }
+
   function textOf(el) {
     return C.normalizeQuotes((el && (el.innerText || el.textContent)) || "").replace(/\s+/g, " ").trim();
   }
@@ -96,7 +105,7 @@
         }
         if (!found) continue;
         el = found;
-        txt = textOf(el) || fast(el);
+        txt = joinSplitPrice(textOf(el) || fast(el));
         key = el;
       }
       if (seen.has(key) || txt.length > 60 || !MONEY_HINT.test(txt)) continue;
@@ -242,7 +251,9 @@
     // must stay "₹70.80" -- joined with spaces it read as ₹70 and the row's
     // amount was lost. Crossing a block/flex/cell boundary, or a skipped
     // struck part, still separates with a space ("Delivery Fee FREE").
-    const isInline = (e) => /^(inline|contents)$/.test(getComputedStyle(e).display || "");
+    // inline-block / inline-flex / inline-grid are still inline in the
+    // line: <span style="display:inline-block">₹</span>... is one price.
+    const isInline = (e) => /^(inline|inline-block|inline-flex|inline-grid|contents)$/.test(getComputedStyle(e).display || "");
     const blockAncestors = (node) => {
       const out = [];
       for (let p = node.parentElement; p && p !== el; p = p.parentElement) if (!isInline(p)) out.push(p);
@@ -272,7 +283,9 @@
       prev = n;
       skipped = false;
     }
-    return C.normalizeQuotes(out).replace(/\s+/g, " ").trim();
+    // Flex items are "block" (blockified), so a flex price row still gets
+    // spaces: join a split price back together.
+    return joinSplitPrice(C.normalizeQuotes(out).replace(/\s+/g, " ").trim());
   }
 
   function amountForLabel(labelEl) {
@@ -466,11 +479,15 @@
     const body = textOf(scope).slice(0, 20000);
     // Not "for" or "of": "Base fare for 2 Adults" and "Price of 3 items" ARE
     // the count. "for 2+ guests" / "for 3 or more" are caught by NOT_AFTER.
-    const NOT_BEFORE = /\b(only|just|up\s*to|upto|max(imum)?|min(imum)?|buy|over|under|above|below|at\s*least|any|get)\s*$/i;
-    const NOT_AFTER = /^\s*(\+|or\s+more|left|remaining|available|in\s+stock|max|maximum)/i;
+    // Kept in step with _QTY_NOT_BEFORE / _QTY_NOT_AFTER in
+    // detectors/layer1_rules.py: "Sleeps 2 guests", "Last 3 seats at this
+    // fare" and "6 people are viewing this" are not this order's count, and
+    // reading them multiplied the expected price and silenced DP-08.
+    const NOT_BEFORE = /\b(only|just|last|up\s*to|upto|max(imum)?|min(imum)?|buy|over|under|above|below|at\s*least|any|get|serves|for\s+up\s+to|sleeps|fits|seats)\s*$/i;
+    const NOT_AFTER = /^\s*(\+|or\s+more|left|remaining|available|in\s+stock|max|maximum|found\s+this|rated|reviewed|at\s+this\s+(?:price|fare)|(are\s+|have\s+|is\s+)?((currently|now|also|just|recently)\s+)?(viewing|watching|looking|booking|booked|bought|sold|seeing))/i;
     const isCount = (m, re) => {
-      const before = body.slice(Math.max(0, m.index - 16), m.index);
-      const after = body.slice(m.index + m[0].length, m.index + m[0].length + 20);
+      const before = body.slice(Math.max(0, m.index - 20), m.index);
+      const after = body.slice(m.index + m[0].length, m.index + m[0].length + 24);
       return !NOT_BEFORE.test(before) && !NOT_AFTER.test(after);
     };
     let persons = 0, items = 0, m;
@@ -562,6 +579,10 @@
       if (!isVisible(el) && !(el.tagName === "INPUT" && el.closest("label") && isVisible(el.closest("label")))) return;
       const label = labelTextFor(el);
       if (!label) return;
+      // A ticked opt-out ("Do not add Travel Insurance ₹199") is trick
+      // wording (DP-11), not an add-on or plan chosen for you -- and its
+      // price must not be summed into the add-ons either.
+      if (C.isOptOutLabel(label)) return;
       // "worth ₹99" is the value of something given free, not its price.
       // ...nor is an order threshold ("Free Gift Wrap on orders above ₹499").
       // ...nor a struck-through figure ("Gift wrap: <s>₹49</s> FREE").

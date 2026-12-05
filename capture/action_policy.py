@@ -35,7 +35,7 @@ Every refusal is recorded on the audit with the host and the rule.
 import contextvars
 import re
 from typing import List, Optional
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 ACTIVE_POLICY: contextvars.ContextVar = contextvars.ContextVar("ulterior_action_policy", default="read_only")
 POLICIES = ("read_only", "staging_sandbox")
@@ -107,7 +107,9 @@ def _luhn(digits: str) -> bool:
 def carries_card_data(body: Optional[str]) -> bool:
     if not body:
         return False
-    text = unquote(body[:20000])
+    # unquote_plus: an HTML form sends "4111 1111 1111 1111" as
+    # "4111+1111+1111+1111", which unquote() left as it was.
+    text = unquote_plus(body[:20000])
     if _CARD_FIELD.search(text):
         return True
     for m in _DIGIT_RUN.finditer(text):
@@ -131,9 +133,17 @@ def decide(policy: str, method: str, url: str, resource_type: str = "", body: Op
     sandbox domains, so a sandbox staging site that redirects to production
     or posts to a live gateway gets the read_only rules there."""
     method = (method or "GET").upper()
-    if carries_card_data(body):
-        return "card data in a request"
     parts = urlsplit(url)
+    # The query string too: a GET form puts "?card_number=...&cvv=..." there.
+    # A named card field anywhere; a bare Luhn-valid number only when the
+    # request submits something (a page load or a write) -- a 16-digit
+    # product or session id on an image URL is not a card.
+    query = parts.query or ""
+    navigating = is_navigation or resource_type == "document"
+    if carries_card_data(body) or (query and (
+            _CARD_FIELD.search(unquote_plus(query)) or
+            ((method not in _SAFE_METHODS or navigating) and carries_card_data(query)))):
+        return "card data in a request"
     host = parts.hostname or ""
     if policy == "staging_sandbox" and (sandbox_domains is None or (
             host_covered(sandbox_domains, host) and not is_payment_host(host))):
@@ -143,12 +153,16 @@ def decide(policy: str, method: str, url: str, resource_type: str = "", body: Op
     if is_payment_host(host) and (method not in _SAFE_METHODS or navigates):
         return "payment gateway"
     if method not in _SAFE_METHODS:
-        if _CART_PATH.search(path + "?" + (parts.query or "")):
-            return None
+        # Commits are refused FIRST, and the add-to-cart exemption reads the
+        # PATH only: "POST /place-order?from=wishlist" and a GraphQL
+        # placeOrder sent to "/graphql?src=add_to_cart" used to pass as
+        # cart actions because the query string said so.
         if _COMMIT_PATH.search(path):
             return "order/payment/booking commit"
         if body and "graphql" in (path + host).lower() and _GRAPHQL_COMMIT.search(body[:20000]):
             return "order/payment/booking commit (GraphQL)"
+        if _CART_PATH.search(path):
+            return None
         if navigates and not _CART_PAGE.match(path):
             # A form posted to /cart or /checkout (Shopify's cart form, which
             # carries the "Check out" button) only moves to the next page.
