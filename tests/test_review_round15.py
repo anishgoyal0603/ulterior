@@ -62,6 +62,21 @@ def _drip(first, last):
 
 # ================================================================ 1.1 CI
 
+_APP_VARS = ("APP_ENV", "DATABASE_URL", "API_KEYS", "ADMIN_API_KEYS", "KEY_PEPPER", "ALLOW_LEGACY_ENV_KEYS",
+             "REQUIRE_DOMAIN_VERIFICATION", "ACTION_POLICY", "EGRESS_PROXY", "EGRESS_PROXY_URL",
+             "EGRESS_PROXY_URL_TRUSTED", "CORS_ALLOW_ORIGINS", "PUBLIC_BASE_URL", "ALLOW_LOCAL_TARGETS")
+
+
+def _child_env(**overrides):
+    """The current environment without this app's settings, plus `overrides`.
+    Not a bare {"PATH": ...}: on Windows a child Python without SystemRoot
+    cannot import asyncio (WinError 10106 from _overlapped)."""
+    env = {k: v for k, v in os.environ.items() if k.upper() not in _APP_VARS}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env.update(overrides)
+    return env
+
+
 def _ci_steps():
     text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     steps = []
@@ -79,7 +94,7 @@ def test_every_production_config_check_in_ci_passes():
     checks = [s for s in _ci_steps() if s[1].get("APP_ENV") == "production" and "config.validate()" in s[2]]
     assert len(checks) >= 2
     for name, env, run in checks:
-        full = {"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1", **env}
+        full = _child_env(**env)
         code = re.search(r'python -c "(.+)"', run).group(1)
         out = subprocess.run([sys.executable, "-c", code], cwd=str(ROOT), env=full, capture_output=True,
                              text=True, timeout=60)
@@ -98,8 +113,7 @@ def test_compose_makes_the_first_key_before_the_api_starts():
 
 def test_manage_keys_works_on_an_empty_database(tmp_path):
     db = tmp_path / "fresh.db"
-    env = {"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1", "APP_ENV": "development",
-           "DATABASE_URL": f"sqlite:///{db.as_posix()}", "KEY_PEPPER": "p" * 48}
+    env = _child_env(APP_ENV="development", DATABASE_URL=f"sqlite:///{db.as_posix()}", KEY_PEPPER="p" * 48)
     out = subprocess.run([sys.executable, "-m", "scripts.manage_keys", "create", "--org", "team",
                           "--role", "superadmin", "--label", "operator"],
                          cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=60)
