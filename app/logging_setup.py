@@ -64,6 +64,20 @@ def redact_secrets(text: str) -> str:
     return text
 
 
+def _redact_value(value, depth: int = 0):
+    """Strings redacted; dicts, lists and tuples walked (secrets inside
+    `extra={"request": {...}}` were logged as they were)."""
+    if depth > 6:
+        return value
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, dict):
+        return {k: _redact_value(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_redact_value(v, depth + 1) for v in value)
+    return value
+
+
 class SecretRedactionFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
@@ -74,8 +88,8 @@ class SecretRedactionFilter(logging.Filter):
             if record.exc_text:
                 record.exc_text = redact_secrets(record.exc_text)
             for k, v in list(vars(record).items()):
-                if k not in _STANDARD and isinstance(v, str):
-                    setattr(record, k, redact_secrets(v))
+                if k not in _STANDARD and isinstance(v, (str, dict, list, tuple)):
+                    setattr(record, k, _redact_value(v))
             if getattr(record, "correlation_id", None) is None:
                 record.correlation_id = CORRELATION_ID.get()
             if getattr(record, "key_id", None) is None:
@@ -133,6 +147,15 @@ def configure_logging(fmt: str = None, level: int = logging.INFO) -> None:
         for h in lg.handlers:
             if not any(isinstance(f, SecretRedactionFilter) for f in h.filters):
                 h.addFilter(SecretRedactionFilter())
+    # uvicorn's own loggers do not propagate to the root and keep their own
+    # plain-text handlers, so under LOG_FORMAT=json the access and error
+    # lines were the only ones not in JSON. Their handlers get the JSON
+    # formatter too.
+    if fmt == "json":
+        for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+            for h in logging.getLogger(name).handlers:
+                if not isinstance(h.formatter, JsonFormatter):
+                    h.setFormatter(JsonFormatter())
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         lg = logging.getLogger(name)
         if not any(isinstance(f, SecretRedactionFilter) for f in lg.filters):

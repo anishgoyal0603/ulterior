@@ -431,7 +431,8 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
     for m in re.finditer(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", lowered):
         before = lowered[max(0, m.start() - 25):m.start()]
         after = lowered[m.end():m.end() + 30]
-        if re.search(r"\b(free|no|zero|waived)\b[^.\n]*$", before):
+        # ..."0% convenience fee" says the same.
+        if re.search(r"\b(free|no|zero|waived)\b[^.\n]*$|(?<![\d.])0(?:\.0+)?\s*%\s*$", before):
             continue
         # "Inclusive of all delivery charges", "Including convenience fee",
         # "₹0 delivery fee": the charge is said to be nothing extra.
@@ -442,13 +443,23 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         # Tue"), or a charge stated as nothing ("Delivery: FREE", "Delivery
         # ₹0", "Delivery included"). Counting those as "named up front"
         # silenced DP-08 when checkout then added "Delivery ₹49".
+        # ...but only when no price follows and the name is not itself a
+        # charge: "Standard delivery ₹49", "Express delivery fee ₹99" and
+        # "Cash on delivery fee ₹40" DO disclose a charge, and skipping
+        # them reported honest shops for drip pricing at PROVABLE.
         if re.search(r"\b(cash\s+on|pay\s+on|estimated|standard|express|fast|same[\s-]?day|next[\s-]?day)\s+$", before):
-            continue
+            first_clause = re.split(r"[\n;|•·]|(?<!\brs)\.(?!\d)", after, maxsplit=1)[0]
+            if not _CHARGE_NOUN.search(name) and not _POSITIVE_MONEY.search(first_clause):
+                continue
         if re.match(r"\s+(by|in|on|within|date|time|address|available|options?|details|status|tracking)\b", after):
             continue
         # "Delivery — Free", "Delivery (Free)", "Delivery: ₹0" all say the
         # charge is nothing.
-        if re.match(r"(\s+(fees?|charges?))?\s*(?:is|are)?[\s:\-–—(]*(free|nil|waived|included|inclusive|"
+        # A struck-out price before the word ("Delivery Fee: <s>₹40</s> FREE"
+        # renders as "Delivery Fee: ₹40 FREE") is still free.
+        if re.match(r"(\s+(fees?|charges?))?\s*(?:is|are)?[\s:\-–—(]*"
+                    r"(?:(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?\s+(?=free|nil|waived))?"
+                    r"(free|nil|waived|included|inclusive|"
                     r"(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,]))", after):
             continue
         # A name that is itself a charge ("Convenience fee", "GST") is

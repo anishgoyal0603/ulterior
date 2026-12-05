@@ -127,6 +127,10 @@ def _client_ip(request) -> str:
 # resource-intensive, and the destructive delete routes.
 _ROUTE_LIMITS = [
     # (method, path_prefix, limit, window_seconds, bucket)
+    # Each domain check makes outbound DNS and HTTPS requests from the API:
+    # a small budget of its own, not the 60/minute default.
+    ("POST", "/domains/", lambda: config.RATE_LIMIT_DOMAIN_VERIFY_PER_MINUTE, 60, "POST:domain-verify",
+     lambda path: path.rstrip("/").endswith("/verify")),
     #
     # `bucket` is what the per-IP counter is keyed on. It is NOT the request
     # path: keying on the path meant DELETE /audits/1 and DELETE /audits/2

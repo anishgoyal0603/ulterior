@@ -76,6 +76,9 @@ async def lifespan(_app: FastAPI):
     of the startup -- the sweep thread is stopped by the same block that
     started it, and it cannot be started without that stop being registered.
     """
+    # Again here: by now the server has set up its own loggers, and they get
+    # the JSON formatter and the redaction filter too.
+    configure_logging()
     init_db()
     # WS2: production does not serve without a way to authenticate.
     from .keys import require_usable_keys
@@ -127,7 +130,7 @@ app = FastAPI(
     title="Ulterior by The Odyssey",
     description="Automated CCPA (India) Dark Patterns Guidelines, 2023 compliance auditor "
                 "for e-commerce, travel, and other consumer-facing web funnels — SIH26199",
-    version="2.4.0",
+    version="2.19.0",
     debug=config.DEBUG,
     # Interactive API docs expose the full schema. Harmless here (no auth,
     # no user data in the schema) but disabled in production by default,
@@ -300,14 +303,16 @@ def create_audit(payload: schemas.AuditJobCreate, db: Session = Depends(get_db),
             detail="Auditing a pasted URL needs a permission record: who allowed it "
                    "(owner_name, organisation, authority) and confirmed: true.",
         )
-    if payload.target_urls and (config.REQUIRE_DOMAIN_VERIFICATION or config.IS_PRODUCTION):
+    if config.REQUIRE_DOMAIN_VERIFICATION or config.IS_PRODUCTION:
         # DG1: only domains this organisation has proved it controls, and
-        # within the per-domain / per-organisation daily limits.
+        # within the per-domain / per-organisation daily limits. The
+        # organisation's limit counts every audit, built-in ones too (they
+        # used to skip the check entirely).
         from . import domains
         try:
-            if config.REQUIRE_DOMAIN_VERIFICATION:
+            if config.REQUIRE_DOMAIN_VERIFICATION and payload.target_urls:
                 domains.require_verified(db, caller.org, payload.target_urls)
-            domains.check_daily_limits(db, caller.org, payload.target_urls)
+            domains.check_daily_limits(db, caller.org, payload.target_urls or [])
         except domains.LimitExceeded as e:
             raise HTTPException(status_code=429, detail=str(e))
         except ValueError as e:
@@ -319,7 +324,8 @@ def create_audit(payload: schemas.AuditJobCreate, db: Session = Depends(get_db),
                                   authorization=_authorization_record(payload, caller.key)
                                   if payload.authorization else None,
                                   org=caller.org,
-                                  idempotency_key=(idempotency_key or "").strip() or None)
+                                  idempotency_key=(idempotency_key or "").strip() or None,
+                                  created_by_key=caller.key_id)
     except UnsafeURLError as e:
         # Safe to echo -- ssrf_guard's messages never contain internal
         # paths or secrets, only the rejected URL/hostname and the reason.
@@ -328,11 +334,7 @@ def create_audit(payload: schemas.AuditJobCreate, db: Session = Depends(get_db),
         raise HTTPException(status_code=429, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    job = db.get(models.AuditJob, job_id)
-    if job.created_by_key is None:
-        job.created_by_key = caller.key_id
-        db.commit()
-    return _to_job_out(job)
+    return _to_job_out(db.get(models.AuditJob, job_id))
 
 
 @app.get("/audits/{job_id}", response_model=schemas.AuditJobOut)

@@ -26,6 +26,13 @@
 *.yml text eol=lf
 *.csv text eol=lf
 Dockerfile text eol=lf
+# Config files the zips ship with LF. Without these, git on Windows warned
+# "LF will be replaced by CRLF" for each of them on every commit (2.18).
+.gitattributes text eol=lf
+.gitignore text eol=lf
+.dockerignore text eol=lf
+.env.example text eol=lf
+requirements*.txt text eol=lf
 
 # Never touch binaries.
 *.png binary

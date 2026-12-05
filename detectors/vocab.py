@@ -89,10 +89,18 @@ PAID_ADDON_RE = re.compile(
 # "Silicone Back Cover", "Express Charger" and "Meal Kit" are products, and
 # treating them as charges kept a two-product basket from being recognised as
 # two products. Only words that name an add-on on a bill are here.
+# Not bare "warranty" or "tip" either: "Philips LED Bulb 9W (2 Year
+# Warranty)" and "Parker Fine Tip Pen" are products. A warranty or a tip is
+# a charge when it is named as one ("Extended Warranty", "Delivery tip") or
+# is the whole row ("Warranty", "Tip for your rider").
 CHARGE_ADDON_ROW_RE = re.compile(
     r"\b((?:order|trip|travel|device|damage|screen|purchase|shipping|delivery|parcel)\s+protection|protection\s+plan|"
-    r"extended\s+warranty|warranty|insurance|gift\s*wrap(?:ping)?|donation|charity|tip|round\s+up|add[\s-]?on|"
-    r"seat\s+selection)\b|बीमा|दान", re.IGNORECASE)
+    r"(?:extended|extra|additional|damage|accidental|device|appliance)\s+warranty|"
+    r"(?:delivery|rider|driver|partner|valet|staff)\s+tip|"
+    r"insurance|gift\s*wrap(?:ping)?|donation|charity|round\s+up|add[\s-]?on|seat\s+selection)\b"
+    r"|^\s*warranty(?:\s+(?:plan|pack|cover|fee|charge))?\s*$"
+    r"|^\s*tips?(?:\s+(?:for|to|your)\b.*)?$"
+    r"|बीमा|दान", re.IGNORECASE)
 
 # A radio option that says "no" to the extra ("No insurance", "I'll skip").
 # A radio group is a REQUIRED choice: one of shipping / payment / size has to
@@ -189,7 +197,11 @@ NON_CHARGE_ACK_RE = re.compile(
 
 # Buying words. A document or policy box that also says one of these ("Add
 # travel insurance and email me the certificate") is still a purchase.
-PURCHASE_VERB_RE = re.compile(r"\b(add|adding|buy|purchase|donate|contribute)\b", re.IGNORECASE)
+# ...and committing words: "I agree to auto-renew my Pro membership monthly
+# (Privacy Policy applies)" commits to a plan whatever policy it cites.
+PURCHASE_VERB_RE = re.compile(
+    r"\b(add|adding|buy|purchase|donate|contribute|auto[\s-]?renew(?:s|al|ing)?|renew|enrol+|enroll|activate|"
+    r"upgrade|subscribe)\b", re.IGNORECASE)
 
 
 # A document sent to you, or a policy you accept (kept in step with

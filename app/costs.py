@@ -61,13 +61,28 @@ def estimate(browser_seconds: float, pages: int, evidence_bytes: int, llm: dict)
 
 
 def usage_summary(db, org, days: int) -> dict:
-    from .models import AuditJob
+    from .models import AuditJob, UsageRecord
     since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
-    q = db.query(AuditJob.org, AuditJob.status, AuditJob.cost_json).filter(AuditJob.created_at >= since)
+    q = (db.query(AuditJob.id, AuditJob.org, AuditJob.status, AuditJob.cost_json)
+         .filter(AuditJob.created_at >= since))
     if org is not None:
         q = q.filter(AuditJob.org == org)
+    entries = []
+    live = set()
+    for job_id, o, status, cost_json in q.all():
+        live.add(job_id)
+        entries.append((o, status, cost_json))
+    # Deleted audits still count: their status and cost were copied to the
+    # usage ledger when they were deleted (deleting used to erase /usage).
+    lq = (db.query(UsageRecord.job_id, UsageRecord.org, UsageRecord.status, UsageRecord.cost_json)
+          .filter(UsageRecord.created_at >= since))
+    if org is not None:
+        lq = lq.filter(UsageRecord.org == org)
+    for job_id, o, status, cost_json in lq.all():
+        if job_id not in live:
+            entries.append((o, status or "deleted", cost_json))
     per = {}
-    for o, status, cost_json in q.all():
+    for o, status, cost_json in entries:
         o = o or config.DEFAULT_ORG
         row = per.setdefault(o, {"audits": 0, "finished": 0, "browser_seconds": 0.0, "pages": 0,
                                  "llm_input_tokens": 0, "llm_output_tokens": 0, "estimated_inr": 0.0})

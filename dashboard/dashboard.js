@@ -132,14 +132,20 @@ async function authFetch(path, options) {
     }
   }
 
-  // 403 is NOT a bad key: a customer organisation's key is valid but may
-  // not read the team's own panels (extension reports). Treating it as 401
-  // locked the whole dashboard and told a paying customer "That key was not
-  // accepted".
-  if (r.status === 403 && key) {
-    throw new ForbiddenError("This part of the dashboard is not available for your organisation.");
+  // 403 is NOT a bad key, with or without one: a valid key may not read the
+  // team's own panels, and POST /audits answers 403 with the steps to verify
+  // a domain. The server's own words are shown, and only 401 locks the
+  // dashboard (a 403 with no key, e.g. local mode with domain verification
+  // on, used to put the whole page behind the key gate).
+  if (r.status === 403) {
+    let detail = "";
+    try {
+      const body = await r.json();
+      if (body && typeof body.detail === "string") detail = body.detail;
+    } catch (e) { /* not JSON */ }
+    throw new ForbiddenError(detail || "This part of the dashboard is not available for your organisation.");
   }
-  if (r.status === 401 || r.status === 403) {
+  if (r.status === 401) {
     // Record which kind of locked this is, so every panel agrees.
     if (gen === workspaceGeneration) setAuthState(key ? "bad" : "locked");
     throw new AuthError(key ? "That API key was not accepted."
@@ -975,15 +981,21 @@ async function downloadReport() {
   // the PDF arrived.
   const jobId = Number(selectedJobId);
   const baseline = baselineId;
+  // The workspace this download belongs to: an answer arriving after the
+  // key changed must not lock the new workspace or save the old one's PDF.
+  const gen = workspaceGeneration;
   try {
     const extra = baseline ? `?baseline=${Number(baseline)}` : "";
     const r = await fetch(`${API}/audits/${jobId}/report.pdf${extra}`, opts);
-    // 403 with a key is "not for your organisation", not a bad key: say so
-    // without locking the dashboard (as authFetch does).
-    if (r.status === 403 && key) throw new Error("This report is not available for your organisation.");
-    if (r.status === 401 || r.status === 403) { setAuthState(key ? "bad" : "locked"); askForKey(); return; }
+    if (gen !== workspaceGeneration) return;
+    // 403 is "not for your organisation", not a bad key: say so without
+    // locking the dashboard (as authFetch does).
+    if (r.status === 403) throw new Error("This report is not available for your organisation.");
+    if (r.status === 401) { setAuthState(key ? "bad" : "locked"); askForKey(); return; }
     if (!r.ok) throw new Error(`The report could not be made (${r.status}).`);
-    const url = URL.createObjectURL(await r.blob());
+    const blob = await r.blob();
+    if (gen !== workspaceGeneration) return;
+    const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `ulterior-audit-${jobId}.pdf`;
@@ -992,6 +1004,7 @@ async function downloadReport() {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   } catch (err) {
+    if (gen !== workspaceGeneration) return;
     const status = document.getElementById("run-status");
     status.textContent = err.message;
     status.classList.add("is-error");

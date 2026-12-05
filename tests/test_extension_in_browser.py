@@ -609,6 +609,30 @@ def test_an_unpriced_auto_renewing_plan_box_is_a_repeating_charge(ctx, fresh, si
     assert "DP-02" not in codes(r), r["findings"]
 
 
+def test_a_struck_fee_with_a_saving_note_and_repeating_benefits(ctx, fresh, site):
+    """Fifteenth review: "Delivery Fee <s>₹40</s> FREE <small>You save
+    <b>₹40</b></small>" is free, not a ₹40 fee; a monthly wallet balance and
+    a monthly rebate are not repeating charges."""
+    fresh.goto(f"{site}/shop/r15-product.html")
+    results_for(ctx, "r15-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/r15-checkout.html")
+    r = results_for(ctx, "r15-checkout.html", want=lambda r: r.get("total"))
+    assert r["total"]["value"] == "₹457", r.get("total")
+    assert not any(f["value"] == "₹40" for f in r.get("fees", [])), r.get("fees")
+    assert not {"DP-02", "DP-08", "DP-12"} & set(codes(r)), r["findings"]
+
+
+def test_auto_renewing_plans_with_a_saving_or_a_policy_note_are_repeating_charges(ctx, fresh, site):
+    """Fifteenth review: "(save ₹100)" and "(Privacy Policy applies)" hid
+    DP-12; "Apply ₹100 monthly cashback" is a benefit, not a plan."""
+    fresh.goto(f"{site}/subs/r15-plans.html")
+    r = results_for(ctx, "subs/r15-plans.html", want=lambda r: codes(r).count("DP-12") >= 2)
+    dp12 = [f for f in r["findings"] if f["code"] == "DP-12"]
+    assert len(dp12) == 2, r["findings"]
+    assert not any("cashback" in f["detail"] for f in dp12)
+
+
 def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):
     fresh.goto(f"{site}/shop/multi-product.html")
     results_for(ctx, "multi-product.html", want=lambda r: r.get("page") == "product")

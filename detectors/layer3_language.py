@@ -338,7 +338,15 @@ def _call_anthropic(button_texts: List[str], choice_labels: List[str] = ()) -> d
         content += "\n\nCheckbox/radio labels on this page:\n" + "\n".join(
             f'<control kind="choice" index="{i}">{escape(t)}</control>' for i, t in enumerate(safe_labels))
     # A bounded wait: an unanswered API call must not hold an audit worker.
-    client = anthropic.Anthropic(timeout=30.0, max_retries=1)
+    # Through LLM_PROXY_URL when set: the compose worker has no internet
+    # route of its own, only the egress proxy.
+    from app.config import LLM_PROXY_URL
+    if LLM_PROXY_URL:
+        import httpx
+        client = anthropic.Anthropic(timeout=30.0, max_retries=1,
+                                     http_client=httpx.Client(proxy=LLM_PROXY_URL, timeout=30.0))
+    else:
+        client = anthropic.Anthropic(timeout=30.0, max_retries=1)
     resp = client.messages.create(
         model="claude-sonnet-4-6", max_tokens=700, system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": content}],

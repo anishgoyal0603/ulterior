@@ -42,7 +42,7 @@ is as much an SSRF as a page from one.
 
 from typing import Callable, List, Optional
 import re
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from app.ssrf_guard import validate_target_url, UnsafeURLError
 
@@ -60,13 +60,19 @@ class NavigationGuard:
     """
 
     def __init__(self, allow_file: bool = False, trusted_origins=None, policy: str = None):
-        from .action_policy import ACTIVE_POLICY, ActionLog, POLICIES
+        from .action_policy import ACTIVE_POLICY, ACTIVE_SCOPE, ActionLog, POLICIES
         self.allow_file = allow_file
         # AG1: what the browser may DO, enforced on every request below.
         # Unknown values fall back to read_only -- never to "anything goes".
         chosen = policy or ACTIVE_POLICY.get()
         self.policy = chosen if chosen in POLICIES else "read_only"
         self.actions = ActionLog(self.policy)
+        # Where it may go (DG1) and where the sandbox applies (AG1), per host.
+        # With no scope, staging_sandbox applies on NO host: a guard built
+        # without the audit's scope is read-only, never permissive.
+        scope = ACTIVE_SCOPE.get() or {}
+        self.verified_domains = scope.get("verified")
+        self.sandbox_domains = tuple(scope.get("sandbox") or ())
         # Exact scheme://host:port origins configured by the server itself
         # (see SiteAdapter.trusted_origin). Never derived from user input.
         self.trusted_origins = {_origin(o) for o in (trusted_origins or []) if o}
@@ -108,18 +114,94 @@ class NavigationGuard:
             except Exception:
                 nav = False
             reason = decide(self.policy, method, request.url, getattr(request, "resource_type", "") or "",
-                            body, nav)
+                            body, nav, sandbox_domains=self.sandbox_domains)
             if reason is None and method not in ("GET", "HEAD", "OPTIONS"):
                 self.actions.allowed_writes += 1
             return reason
         except Exception:
             return "unreadable request" if method not in ("GET", "HEAD", "OPTIONS") else None
 
+    def _host_refusal(self, url: str) -> Optional[str]:
+        """Why a PAGE at this URL is out of the audit's scope, or None."""
+        if self.verified_domains is None:
+            return None
+        from .action_policy import host_covered
+        if (urlparse(url).scheme or "").lower() not in ("http", "https"):
+            return None
+        if host_covered(self.verified_domains, urlparse(url).hostname or ""):
+            return None
+        return "not a verified domain of this organisation"
+
+    @staticmethod
+    def _is_page_load(request) -> bool:
+        try:
+            if (request.resource_type or "") != "document":
+                return False
+            frame = request.frame
+            return frame is None or frame.parent_frame is None
+        except Exception:
+            return True
+
+    def _scope_refusal(self, request) -> Optional[str]:
+        """With domain verification on, a page may only be LOADED from the
+        organisation's verified domains. A redirect or a clicked link to any
+        other host would otherwise crawl, screenshot and report on a site
+        nobody proved they control. Sub-resources (scripts, images, iframes)
+        are not pages and are left to the address and action rules."""
+        if self.verified_domains is None or not self._is_page_load(request):
+            return None
+        return self._host_refusal(request.url)
+
     def install(self, page) -> None:
         """`page` may be a Page or a BrowserContext; capture/browser.py
         passes the context so that popups are guarded too."""
+        def refuse_page(route, url, reason):
+            host = urlparse(url).hostname or url
+            note = f"Did not open a page on '{host}' -- {reason}."
+            if note not in self.blocked:
+                self.blocked.append(note)
+            try:
+                route.abort("blockedbyclient")
+            except Exception:
+                pass
+
         def handler(route):
             url = route.request.url
+            out_of_scope = self._scope_refusal(route.request)
+            if out_of_scope:
+                refuse_page(route, url, out_of_scope)
+                return
+            if (self.verified_domains is not None and self._is_page_load(route.request)
+                    and self._is_allowed(url) and not self._action_refusal(route.request)):
+                # A redirect is followed by the browser WITHOUT passing
+                # through this handler again, so a verified page answering
+                # "302 -> another site" took the audit there. The page is
+                # fetched here, redirects not followed, and a redirect out
+                # of scope is refused before the browser sees it. (A longer
+                # chain is caught after the fact by the framenavigated check
+                # below.)
+                try:
+                    resp = route.fetch(max_redirects=0)
+                except Exception:
+                    try:
+                        route.abort()
+                    except Exception:
+                        pass
+                    return
+                location = resp.headers.get("location") if 300 <= resp.status < 400 else None
+                if location:
+                    target = urljoin(url, location)
+                    reason = self._host_refusal(target)
+                    if reason is None and not self._is_allowed(target):
+                        reason = "it resolves somewhere this crawler must not go"
+                    if reason:
+                        refuse_page(route, target, reason)
+                        return
+                try:
+                    route.fulfill(response=resp)
+                except Exception:
+                    pass
+                return
             if self._is_allowed(url):
                 refusal = self._action_refusal(route.request)
                 if refusal:
@@ -149,6 +231,29 @@ class NavigationGuard:
                 pass
 
         page.route("**/*", handler)
+
+        if self.verified_domains is not None:
+            def on_navigated(frame):
+                try:
+                    if frame.parent_frame is not None:
+                        return
+                    reason = self._host_refusal(frame.url)
+                    if reason is None:
+                        return
+                    host = urlparse(frame.url).hostname or frame.url
+                    note = f"Left a page on '{host}' -- {reason}; nothing on it was captured."
+                    if note not in self.blocked:
+                        self.blocked.append(note)
+                    frame.page.goto("about:blank")
+                except Exception:
+                    pass
+
+            if hasattr(page, "new_page"):          # a BrowserContext
+                page.on("page", lambda pg: pg.on("framenavigated", on_navigated))
+                for existing in list(getattr(page, "pages", []) or []):
+                    existing.on("framenavigated", on_navigated)
+            else:
+                page.on("framenavigated", on_navigated)
 
         # WebSockets never pass through page.route(), so they get their own
         # gate with the same rules (Playwright 1.48+). On an older Playwright

@@ -409,5 +409,29 @@ test("a tax named before its amount is a note, not the row's amount", () => {
   assert.deepStrictEqual(left("₹457 inclusive of taxes: ₹70"), [457]);
 });
 
+// --- fifteenth code review (December 2026) ----------------------------------
+test("a policy note does not hide a commitment; a saving does not price a plan", () => {
+  assert.strictEqual(C.isDocumentOrPolicyBox("I agree to auto-renew my Pro membership monthly (Privacy Policy applies)"), false);
+  assert.strictEqual(C.isDocumentOrPolicyBox("I accept the Travel Insurance Policy"), true);
+  assert.strictEqual(C.isUnpricedRecurringPlan("I agree to auto-renew my Pro membership monthly (Privacy Policy applies)"), true);
+  // The extension judges the label with its saving removed.
+  assert.strictEqual(C.isUnpricedRecurringPlan("Auto-renew my Pro membership monthly ( )"), true);
+});
+
+test("a repeating benefit is a preference, not a plan", () => {
+  for (const l of ["Use my ₹50 monthly wallet balance", "Apply ₹100 monthly cashback"]) {
+    assert.ok(C.PREFERENCE_RE.test(l) && !C.PAID_PLAN_RE.test(l), l);
+  }
+  assert.ok(C.PAID_PLAN_RE.test("Prime membership ₹149/month with rewards"));
+});
+
+test("the row's amount is read without struck prices", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "extension", "src", "detect.js"), "utf8");
+  const fn = src.slice(src.indexOf("function amountForLabel"), src.indexOf("const LABEL_TAGS"));
+  assert.ok(fn.includes("const t = unstruckText(row);"));
+  assert.ok(!fn.includes("const t = textOf(row);"));
+  assert.ok(src.includes("C.isUnpricedRecurringPlan(priced)"));
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

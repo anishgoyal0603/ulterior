@@ -73,9 +73,35 @@ def delete_jobs(db, jobs, reason: str, deleted_by: str = "system") -> dict:
     plan = []
     for job in jobs:
         plan.append((job.id, job.org, len(job.violations), evidence_of(job)))
+        # The usage ledger keeps what limits and /usage need -- status and
+        # cost, no audited content -- so deleting an audit does not reset
+        # the daily limits or erase the organisation's spend.
+        _keep_usage(db, job)
         db.delete(job)          # cascade removes the findings
     db.commit()
     return _finish_deletions(plan, reason, deleted_by)
+
+
+def _keep_usage(db, job) -> None:
+    """Copy what the usage ledger needs from an audit about to be deleted."""
+    from .models import UsageRecord
+    ledger = db.query(UsageRecord).filter(UsageRecord.job_id == job.id).first()
+    if ledger is None:
+        ledger = UsageRecord(job_id=job.id, org=job.org, created_at=job.created_at, hosts=_hosts_of(job))
+        db.add(ledger)
+    ledger.status = job.status
+    ledger.cost_json = job.cost_json
+
+
+def _hosts_of(job) -> str:
+    import json
+    from urllib.parse import urlsplit
+    from .domains import normalise
+    try:
+        targets = json.loads(job.request_json or "{}").get("target_urls") or []
+    except ValueError:
+        targets = []
+    return json.dumps(sorted({normalise(urlsplit(t).hostname or "") for t in targets}))
 
 
 def _finish_deletions(plan, reason: str, deleted_by: str) -> dict:
@@ -174,6 +200,7 @@ def purge_expired() -> int:
                        .all())
             for job in expired:
                 doomed.append((job.id, job.org, len(job.violations), evidence_of(job)))
+                _keep_usage(db, job)
                 db.delete(job)   # cascade removes violations
                 removed += 1
             # SessionLocal has autoflush off: without this the count below
@@ -193,6 +220,7 @@ def purge_expired() -> int:
                             .filter(demo, AuditJob.status.notin_(("pending", "running")))
                             .order_by(AuditJob.created_at.asc()).limit(extra_demo).all()):
                     doomed.append((job.id, job.org, len(job.violations), evidence_of(job)))
+                    _keep_usage(db, job)
                     db.delete(job)
                     removed += 1
                 db.flush()
@@ -212,8 +240,21 @@ def purge_expired() -> int:
                 )
                 for job in oldest:
                     doomed.append((job.id, job.org, len(job.violations), evidence_of(job)))
+                    _keep_usage(db, job)
                     db.delete(job)
                     removed += 1
+
+        # The usage ledger outlives audits (limits and /usage), but not for
+        # ever: USAGE_RECORD_DAYS for customers, a day for the public demo
+        # (only its daily limits need it).
+        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        from .models import UsageRecord
+        if config.USAGE_RECORD_DAYS > 0:
+            (db.query(UsageRecord).filter(UsageRecord.created_at < now_naive - timedelta(days=config.USAGE_RECORD_DAYS))
+             .delete(synchronize_session=False))
+        (db.query(UsageRecord).filter(UsageRecord.org == config.DEMO_ORG,
+                                      UsageRecord.created_at < now_naive - timedelta(days=1))
+         .delete(synchronize_session=False))
 
         # Community prices: their own, longer age limit, and a count cap.
         if config.COMMUNITY_RETENTION_DAYS > 0:
@@ -299,6 +340,15 @@ def deletion_report(days: int = 30) -> dict:
         recs = (db.query(DeletionRecord).filter(DeletionRecord.deleted_at >= since)
                 .order_by(DeletionRecord.deleted_at.desc()).all())
         for r in recs:
+            # A database file from an older build lets SQLite give a deleted
+            # audit's id to a NEW audit. That audit is not the deleted one
+            # coming back.
+            live = db.get(AuditJob, r.job_id)
+            if live is not None and live.created_at and r.deleted_at and live.created_at > r.deleted_at:
+                rows.append({"job_id": r.job_id, "org": r.org, "reason": r.reason, "deleted_at": str(r.deleted_at),
+                             "verified_then": bool(r.verified), "still_gone": True, "leftovers": [],
+                             "note": "id reused by a newer audit"})
+                continue
             ok, leftovers = verify_deleted(r.job_id, ([], job_evidence_dir(r.job_id)))
             rows.append({"job_id": r.job_id, "org": r.org, "reason": r.reason, "deleted_at": str(r.deleted_at),
                          "verified_then": bool(r.verified), "still_gone": ok, "leftovers": leftovers})

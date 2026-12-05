@@ -83,21 +83,47 @@ def _txt_records(name: str):
 
 
 def _http_token(domain: str) -> str:
-    """The well-known file, fetched with the same address rules as the
-    crawler, no redirects, a small size cap and a short timeout."""
-    import urllib.request
-    from .ssrf_guard import validate_target_url
-    url = f"https://{domain}{WELL_KNOWN_PATH}"
-    validate_target_url(url)
+    """The well-known file over HTTPS: resolved ONCE, every address checked
+    with the crawler's rules, then connected to that checked address (the
+    certificate is still verified for the domain). Resolving again inside
+    urllib let a rebinding name pass the check with a public address and be
+    fetched from a private one. No redirects, 1 KB, a short timeout, and
+    only an HTTP 200 counts."""
+    import http.client
+    import socket
+    import ssl
+    from .ssrf_guard import UnsafeURLError, _is_private_or_reserved
+    try:
+        infos = socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        raise UnsafeURLError(f"Could not resolve hostname: {domain}") from e
+    ips = sorted({i[4][0] for i in infos})
+    if not ips or any(_is_private_or_reserved(ip) for ip in ips):
+        raise UnsafeURLError(f"'{domain}' resolves to a private/internal address -- not fetched.")
+    pinned = ips[0]
+    context = ssl.create_default_context()
 
-    class _NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *a, **k):
-            return None
+    class _Pinned(http.client.HTTPSConnection):
+        def connect(self):
+            raw = socket.create_connection((pinned, 443), timeout=self.timeout)
+            self.sock = context.wrap_socket(raw, server_hostname=domain)
 
-    opener = urllib.request.build_opener(_NoRedirect())
-    req = urllib.request.Request(url, headers={"User-Agent": "Ulterior-domain-verification/1.0"})
-    with opener.open(req, timeout=10) as resp:
+    conn = _Pinned(domain, 443, timeout=10, context=context)
+    try:
+        conn.request("GET", WELL_KNOWN_PATH, headers={"User-Agent": "Ulterior-domain-verification/1.0",
+                                                      "Host": domain})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            raise ValueError(f"HTTP {resp.status}")
         return resp.read(1024).decode("utf-8", "replace")
+    finally:
+        conn.close()
+
+
+def _token_in_file(token: str, body: str) -> bool:
+    """The file proves control only if a line of it IS the token -- not a
+    page that happens to contain it (a search page echoing the query)."""
+    return any(line.strip() == token for line in (body or "").splitlines())
 
 
 def check(row, txt_lookup=None, http_fetch=None) -> Tuple[bool, str]:
@@ -108,7 +134,7 @@ def check(row, txt_lookup=None, http_fetch=None) -> Tuple[bool, str]:
     if any(r.strip() == want for r in txt_lookup(f"_ulterior-verify.{row.domain}")):
         return True, "dns_txt"
     try:
-        if row.token in (http_fetch(row.domain) or ""):
+        if _token_in_file(row.token, http_fetch(row.domain) or ""):
             return True, "http_file"
     except Exception:
         pass
@@ -147,27 +173,50 @@ def require_verified(db, org: str, urls: Iterable[str]) -> list:
     return rows
 
 
+def _recent_usage(db, org: str, since) -> list:
+    """[(job_id, [hosts])] for every audit this organisation submitted since
+    `since`: from the usage ledger, which survives deletion, plus any live
+    audit made before the ledger existed."""
+    from .models import AuditJob, UsageRecord
+    out, seen = [], set()
+    for job_id, hosts in (db.query(UsageRecord.job_id, UsageRecord.hosts)
+                          .filter(UsageRecord.org == org, UsageRecord.created_at >= since).all()):
+        try:
+            out.append((job_id, json.loads(hosts or "[]")))
+        except ValueError:
+            out.append((job_id, []))
+        seen.add(job_id)
+    for job_id, rj in (db.query(AuditJob.id, AuditJob.request_json)
+                       .filter(AuditJob.org == org, AuditJob.created_at >= since).all()):
+        if job_id in seen:
+            continue
+        try:
+            targets = json.loads(rj or "{}").get("target_urls") or []
+        except ValueError:
+            targets = []
+        out.append((job_id, [normalise(urlsplit(t).hostname or "") for t in targets]))
+    return out
+
+
 def check_daily_limits(db, org: str, urls: Iterable[str]) -> None:
-    """Per organisation and per domain, over the last 24 hours."""
-    from .models import AuditJob
+    """Per organisation and per domain, over the last 24 hours. Counted from
+    the usage ledger, so deleting audits does not reset them; and per
+    VERIFIED domain, so "a.shop.example", "b.shop.example" and "shop.example"
+    share one limit instead of 20 each."""
     since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1)
-    recent = (db.query(AuditJob.request_json)
-              .filter(AuditJob.org == org, AuditJob.created_at >= since).all())
+    recent = _recent_usage(db, org, since)
     if len(recent) >= config.MAX_AUDITS_PER_ORG_PER_DAY:
         raise LimitExceeded(f"Your organisation has run {len(recent)} audits in the last 24 hours "
                             f"(limit {config.MAX_AUDITS_PER_ORG_PER_DAY}).")
-    hosts = {normalise(urlsplit(u).hostname or "") for u in urls}
-    for host in hosts:
-        n = 0
-        for (rj,) in recent:
-            try:
-                targets = (json.loads(rj or "{}").get("target_urls") or [])
-            except ValueError:
-                continue
-            if any(normalise(urlsplit(t).hostname or "") == host for t in targets):
-                n += 1
+    keys = set()
+    for u in urls or []:
+        host = normalise(urlsplit(u).hostname or "")
+        row = verified_for(db, org, host)
+        keys.add(row.domain if row is not None else host)
+    for key in sorted(keys):
+        n = sum(1 for _, hosts in recent if any(_covers(key, h) for h in hosts))
         if n >= config.MAX_AUDITS_PER_DOMAIN_PER_DAY:
-            raise LimitExceeded(f"'{host}' has been audited {n} times in the last 24 hours "
+            raise LimitExceeded(f"'{key}' has been audited {n} times in the last 24 hours "
                                 f"(limit {config.MAX_AUDITS_PER_DOMAIN_PER_DAY}).")
 
 

@@ -420,12 +420,26 @@ NON_COMMITMENT_SUBSCRIBE = [
 # A recurring PRICE: an amount tied to a period. This is what a paid plan has
 # and a newsletter does not, and it is the only reliable way to tell the two
 # apart when both buttons just say "Subscribe".
+# A divisor and a period ("₹499/month", "₹199 a month", "₹999 per year") or
+# a period adverb ("₹99 monthly"). Not "₹499 year-end sale": the divisor
+# used to be optional and there was no word end, so any "year..." matched.
 _RECURRING_PRICE_RE = re.compile(
     r"(?:₹|Rs\.?|INR|US\$|\$|€|£|¥)\s*[\d,]+(?:\.\d{1,2})?\s*"
-    r"(?:/|per\s+|a\s+|each\s+)?\s*(?:mo\b|month|yr\b|year|week|annually)"
+    r"(?:(?:/|per\s+|a\s+|an\s+|each\s+)\s*(?:mo|mon|month|yr|year|week|annum)s?\b"
+    r"|(?:monthly|yearly|annually|weekly)\b)"
     r"|\b(?:billed|renews?|charged)\s+(?:monthly|annually|yearly|weekly)\b",
     re.IGNORECASE,
 )
+# A prize is not a price: "Win ₹500 weekly in our newsletter".
+_PRIZE_RE = re.compile(r"\b(?:win|won|winners?|prizes?|giveaway|contest|lucky\s+draw|reward\s+of)\b", re.IGNORECASE)
+
+
+def _recurring_price(text: str):
+    """A recurring price in `text`, or None (a prize does not count)."""
+    m = _RECURRING_PRICE_RE.search(text or "")
+    if m and _PRIZE_RE.search(text or ""):
+        return None
+    return m
 
 COMMITMENT_CTA = [
     r"\bstart (my )?(free )?trial\b", r"\bsubscribe\b", r"\bstart (my )?membership\b",
@@ -524,7 +538,9 @@ _EMI_LINE = re.compile(r"\b(emi|emis|instal+ments?|pay later|no[\s-]cost)\b", re
 # renews automatically. No-cost EMI on cards" is a plan disclosure and an
 # EMI note on one line; dropping the whole line for its EMI part hid the
 # disclosure, and DP-05 then said the recurring charge was never shown.
-_SEGMENT_SPLIT = re.compile(r"\s*[·•|]\s*|(?<=\.)\s+(?=[A-Z])")
+# Also a semicolon, a spaced dash ("Pro ₹1,999/year — No-Cost EMI") and a
+# bracket ("Pro ₹499/month (No-Cost EMI available)").
+_SEGMENT_SPLIT = re.compile(r"\s*[·•|;()]\s*|\s+[—–-]\s+|(?<=\.)\s+(?=[A-Z])")
 
 
 def _drop_segments(text: str, drop) -> str:
@@ -550,7 +566,7 @@ def _billing_text(text: str) -> str:
     recurring price is never dropped, whatever else it says."""
     return _drop_segments(_without_emi_lines(text),
                           lambda sg: bool(_matches_any(sg, NON_COMMITMENT_SUBSCRIBE))
-                          and not _RECURRING_PRICE_RE.search(sg))
+                          and not _recurring_price(sg))
 
 
 def _without_emi_lines(text: str) -> str:
@@ -600,7 +616,7 @@ def _first_commitment_state(trace: FunnelTrace):
             total = sum(1 for b in state.buttons
                         if (b.text or "").strip().lower() == (button.text or "").strip().lower())
             near = _text_near_button(state, button, occurrence=occurrence, total=total)
-            if _RECURRING_PRICE_RE.search(near):
+            if _recurring_price(near):
                 return state, index
             if _matches_any(near, NON_COMMITMENT_SUBSCRIBE):
                 continue
@@ -611,7 +627,7 @@ def _first_commitment_state(trace: FunnelTrace):
             # ordinary "Join now" a subscription offer.
             if weak and not _PLAN_CONTEXT.search(near):
                 continue
-            if _matches_any(text, NON_COMMITMENT_SUBSCRIBE) and not _RECURRING_PRICE_RE.search(text):
+            if _matches_any(text, NON_COMMITMENT_SUBSCRIBE) and not _recurring_price(text):
                 continue
             return state, index
     return None, -1
@@ -701,6 +717,8 @@ def detect_nagging(trace: FunnelTrace) -> List[Violation]:
 
 # --- DP-12 SaaS Billing ---------------------------------------------------
 
+_MONEY_FIGURE_RE = re.compile(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*\d|\d[\d,]*(?:\.\d+)?\s*/-", re.IGNORECASE)
+
 _PAID_PLAN_RE = re.compile(
     r"\b(pro|plus|premium|tier|plan|membership|member|charged|billed|renews?|auto[\s-]?renew(al|s|ing)?|"
     r"subscription)\b", re.IGNORECASE)
@@ -754,16 +772,29 @@ def detect_saas_billing(trace: FunnelTrace) -> List[Violation]:
             # and "monthly newsletter & save ₹100" state figures that are not
             # what the option costs, and read raw they were PROVABLE DP-12.
             label = control.label_text or ""
+            # A benefit or preference that happens to repeat ("Use my ₹50
+            # monthly wallet balance", "Apply ₹100 monthly cashback") is not
+            # a plan -- unless the label also names one ("Prime membership
+            # ₹149/month with rewards").
+            if PREFERENCE_RE.search(label) and not _PAID_PLAN_RE.search(label):
+                continue
             priced = strip_non_charge_amounts(label)
             positive = positive_amounts(priced)
             if positive:
                 amount = positive[0]
             elif priced != label:
-                continue          # its only figures are a value, threshold, saving or cap
+                # Its only figures are a value, threshold, saving or cap:
+                # judged as an unpriced box ("Auto-renew my Pro membership
+                # monthly (save ₹100)" is still a plan; "(worth ₹499)" on a
+                # complimentary one is not -- see below).
+                amount = 0
+            elif _MONEY_FIGURE_RE.search(label):
+                # A figure that is not a positive price: ₹0, or a deduction
+                # ("Monthly loyalty rebate -₹50"). parse_money() read "-₹50"
+                # as +50 and this was PROVABLE DP-12.
+                continue
             else:
-                amount = parse_money(label) or 0
-                if parse_money(label) == 0:
-                    continue      # a ₹0 / free tier costs nothing, recurring or not
+                amount = 0
             if amount <= 0:
                 # No price on the label: it is a paid plan only if it says so
                 # ("Auto-renew my Pro membership"). "Subscribe to our monthly
@@ -776,7 +807,8 @@ def detect_saas_billing(trace: FunnelTrace) -> List[Violation]:
                         or PREFERENCE_RE.search(control.label_text)
                         or is_document_or_policy_box(control.label_text)
                         or not _PAID_PLAN_RE.search(control.label_text)
-                        or re.search(r"\bfree\b", control.label_text, re.IGNORECASE)):
+                        or re.search(r"\b(?:free|complimentary|no\s+(?:extra\s+)?(?:cost|charges?|fees?))\b",
+                                     control.label_text, re.IGNORECASE)):
                     continue
             if _is_billing_cycle_choice(control, state.checkboxes):
                 continue

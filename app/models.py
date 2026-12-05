@@ -19,7 +19,12 @@ class AuditJob(Base):
     # One audit per (workspace, Idempotency-Key). Checking first and inserting
     # second let two identical POSTs arriving together both create a job; the
     # database index is what makes "the same request twice is one audit" true.
-    __table_args__ = (Index("uq_audit_jobs_org_idempotency", "org", "idempotency_key", unique=True),)
+    # sqlite_autoincrement: SQLite otherwise hands a deleted audit's id to
+    # the next one, and the deletion check then reported the deleted audit
+    # as "back". (A database file made by an older build keeps SQLite's
+    # default; retention.deletion_report() also tells a reused id apart.)
+    __table_args__ = (Index("uq_audit_jobs_org_idempotency", "org", "idempotency_key", unique=True),
+                      {"sqlite_autoincrement": True})
 
     id = Column(Integer, primary_key=True, index=True)
     site_name = Column(String(200))
@@ -180,6 +185,25 @@ class DeletionRecord(Base):
     files_removed = Column(Integer, default=0)
     verified = Column(Integer, default=0)    # 1 = nothing of it left in the database or on disk
     detail = Column(Text, nullable=True)
+
+
+class UsageRecord(Base):
+    """One row for every audit ever submitted (2.19): what the daily limits
+    and GET /usage count. It is KEPT when the audit is deleted -- deleting
+    audits used to reset the 24-hour limits and erase the organisation's
+    usage. It holds no audited content: the organisation, when, the host
+    names that were asked for, and (copied at deletion) the audit's status
+    and cost."""
+    __tablename__ = "usage_records"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True)
+    job_id = Column(Integer, index=True)
+    org = Column(String(80), index=True)
+    created_at = Column(DateTime, default=_utcnow_naive, index=True)
+    hosts = Column(Text, nullable=True)          # JSON list of normalised host names
+    status = Column(String(20), nullable=True)   # copied when the audit is deleted
+    cost_json = Column(Text, nullable=True)      # copied when the audit is deleted
 
 
 class VerifiedDomain(Base):

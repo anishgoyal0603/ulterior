@@ -68,14 +68,32 @@ jobs:
         # matters. A test asserting production REFUSES bad config already
         # exists; this asserts it ACCEPTS good config, which is the failure
         # that would otherwise only be discovered during a real deploy.
+        #
+        # Since 2.17 a production config has a KEY_PEPPER and keeps its keys
+        # in the database (hashed), not in API_KEYS. This is that shape.
         env:
           APP_ENV: production
           DATABASE_URL: postgresql://u:p@localhost:5432/db?sslmode=require
+          KEY_PEPPER: ci_pepper_only_for_this_check_0123456789abcdefghijkl
+          CORS_ALLOW_ORIGINS: https://example.invalid
+          PUBLIC_BASE_URL: https://example.invalid
+          EGRESS_PROXY_URL: http://egress:8899
+        run: python -c "from app import config; config.validate(); print('production config accepted')"
+
+      - name: Verify the key-migration config is accepted too
+        # The documented way to move an existing deployment's env keys into
+        # the database: env keys allowed only with the explicit flag.
+        env:
+          APP_ENV: production
+          DATABASE_URL: postgresql://u:p@localhost:5432/db?sslmode=require
+          KEY_PEPPER: ci_pepper_only_for_this_check_0123456789abcdefghijkl
+          ALLOW_LEGACY_ENV_KEYS: "true"
           API_KEYS: ci_read_key_that_is_definitely_long_enough_x,ci_admin_key_that_is_long_enough_y
           ADMIN_API_KEYS: ci_admin_key_that_is_long_enough_y
           CORS_ALLOW_ORIGINS: https://example.invalid
           PUBLIC_BASE_URL: https://example.invalid
-        run: python -c "from app import config; config.validate(); print('production config accepted')"
+          EGRESS_PROXY_URL: http://egress:8899
+        run: python -c "from app import config; config.validate(); print('migration config accepted')"
 
   extension-tests:
     name: Browser-extension suite (Node)

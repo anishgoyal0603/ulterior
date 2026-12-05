@@ -160,6 +160,9 @@ REQUIRE_DOMAIN_VERIFICATION = os.environ.get(
     "REQUIRE_DOMAIN_VERIFICATION", "true" if IS_PRODUCTION else "false").strip().lower() in ("1", "true", "yes")
 MAX_AUDITS_PER_DOMAIN_PER_DAY = max(1, int(os.environ.get("MAX_AUDITS_PER_DOMAIN_PER_DAY", "20")))
 MAX_AUDITS_PER_ORG_PER_DAY = max(1, int(os.environ.get("MAX_AUDITS_PER_ORG_PER_DAY", "100")))
+# How long the usage ledger (one small row per audit, kept after the audit is
+# deleted, for the daily limits and GET /usage) is kept. 0 = for ever.
+USAGE_RECORD_DAYS = int(os.environ.get("USAGE_RECORD_DAYS", "400"))
 # The address the crawler's traffic leaves from, shown to customers so they
 # can allowlist it. Set it once the staging host has a stable IP.
 EGRESS_PUBLIC_IP = os.environ.get("EGRESS_PUBLIC_IP", "").strip()
@@ -178,6 +181,12 @@ LOG_FORMAT = os.environ.get("LOG_FORMAT", "json" if IS_PRODUCTION else "text").s
 # set, the crawling browser uses it instead of the in-process proxy, and the
 # worker container has no route to the internet of its own.
 EGRESS_PROXY_URL = os.environ.get("EGRESS_PROXY_URL", "").strip()
+# The way out for the optional LLM pass (layer 3) when the process has no
+# direct internet route -- the compose worker sits on an internal-only
+# network, so without this every use_llm audit silently lost its LLM pass.
+# Point it at the egress proxy's untrusted listener (api.anthropic.com is a
+# public address, which that listener allows). Empty = connect directly.
+LLM_PROXY_URL = os.environ.get("LLM_PROXY_URL", "").strip()
 # Its second listener, which also allows this deployment's own PUBLIC_BASE_URL
 # (only the hosted practice-store audits use it).
 EGRESS_PROXY_URL_TRUSTED = os.environ.get("EGRESS_PROXY_URL_TRUSTED", "").strip()
@@ -210,6 +219,8 @@ MAX_STORED_DEMO_AUDITS = int(os.environ.get("MAX_STORED_DEMO_AUDITS", "50"))
 # Rate limits (requests per window, per client IP)
 RATE_LIMIT_AUDIT_PER_MINUTE = int(os.environ.get("RATE_LIMIT_AUDIT_PER_MINUTE", "5"))
 RATE_LIMIT_DELETE_PER_HOUR = int(os.environ.get("RATE_LIMIT_DELETE_PER_HOUR", "3"))
+# POST /domains/{domain}/verify makes outbound DNS + HTTPS lookups.
+RATE_LIMIT_DOMAIN_VERIFY_PER_MINUTE = int(os.environ.get("RATE_LIMIT_DOMAIN_VERIFY_PER_MINUTE", "10"))
 RATE_LIMIT_DEFAULT_PER_MINUTE = int(os.environ.get("RATE_LIMIT_DEFAULT_PER_MINUTE", "60"))
 # Status polling and static page furniture are cheap, and the demo page does a
 # lot of both: it polls every 900ms while an audit runs, and every stylesheet,

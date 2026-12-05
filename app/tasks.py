@@ -114,6 +114,7 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
     db = SessionLocal()
     final_dir = os.path.join(DEFAULT_EVIDENCE_DIR, f"job_{job_id}")
     work_dir = None
+    scope_tokens = []
     try:
         job = db.get(AuditJob, job_id)
         if job is None:
@@ -153,8 +154,15 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
         # the organisation's verified domains -- never by the page or the
         # request. Read-only unless EVERY target is a verified staging domain
         # the operator marked as using sandbox payments.
-        from capture.action_policy import ACTIVE_POLICY, policy_for_job
-        ACTIVE_POLICY.set(policy_for_job(db, job.org, target_urls))
+        from capture.action_policy import ACTIVE_POLICY, ACTIVE_SCOPE, policy_for_job, scope_for_job
+        scope_tokens.append((ACTIVE_POLICY, ACTIVE_POLICY.set(policy_for_job(db, job.org, target_urls))))
+        # ...and per HOST: with domain verification on, pages load only from
+        # the organisation's verified domains (a redirect to another site is
+        # refused), and the sandbox applies only on its sandbox domains.
+        # Both are put back when the job ends: a worker thread runs many
+        # jobs, and the next one must not start inside this one's scope.
+        scope_tokens.append((ACTIVE_SCOPE, ACTIVE_SCOPE.set(
+            scope_for_job(db, job.org, target_urls, config.REQUIRE_DOMAIN_VERIFICATION))))
         # COST1: measure this run.
         import time as _time
         from .costs import estimate, folder_bytes, start_llm_meter
@@ -338,6 +346,11 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
             except Exception:
                 logger.exception("Audit job %s could not be marked failed at all", job_id)
     finally:
+        for var, token in reversed(scope_tokens):
+            try:
+                var.reset(token)
+            except Exception:
+                pass
         db.close()
         # Whatever did not become the audit's evidence goes: a lost, failed or
         # deleted attempt leaves no stray screenshots behind.
@@ -378,7 +391,8 @@ def _promote(work_dir: str, final_dir: str) -> None:
 def submit_audit_job(adapter_name: Optional[str] = None, target_urls: Optional[List[str]] = None,
                      use_llm: bool = False, auto_discover: bool = False,
                      authorization: Optional[dict] = None, org: Optional[str] = None,
-                     idempotency_key: Optional[str] = None, enforce_limit: bool = True) -> int:
+                     idempotency_key: Optional[str] = None, enforce_limit: bool = True,
+                     created_by_key: Optional[str] = None) -> int:
     if not adapter_name and not target_urls:
         raise ValueError("Provide either adapter_name or target_urls.")
     if adapter_name and target_urls:
@@ -409,7 +423,7 @@ def submit_audit_job(adapter_name: Optional[str] = None, target_urls: Optional[L
     # transaction-scoped advisory lock on the workspace.
     with _submit_lock:
         return_id = _submit_locked(db, org, idempotency_key, same_request, request_json, adapter_name,
-                                   authorization, enforce_limit)
+                                   authorization, enforce_limit, created_by_key)
     if return_id is None:
         raise RuntimeError("audit was not created")
     job_id, created = return_id
@@ -422,7 +436,7 @@ _submit_lock = threading.Lock()
 
 
 def _submit_locked(db, org, idempotency_key, same_request, request_json, adapter_name,
-                   authorization, enforce_limit):
+                   authorization, enforce_limit, created_by_key=None):
     try:
         if db.get_bind().dialect.name == "postgresql":
             from sqlalchemy import text
@@ -461,9 +475,21 @@ def _submit_locked(db, org, idempotency_key, same_request, request_json, adapter
             idempotency_key=idempotency_key, attempts=0,
             authorization_json=json.dumps(authorization) if authorization else None,
             request_json=request_json,
+            # Stored with the row, in the same commit: it used to be written
+            # in a second commit, after a worker could already hold the job.
+            created_by_key=created_by_key,
         )
         db.add(job)
         try:
+            db.flush()
+            # The usage ledger row, in the same transaction: it outlives the
+            # audit, so deleting audits neither resets the daily limits nor
+            # erases /usage.
+            from .models import UsageRecord
+            from .domains import normalise
+            targets = (json.loads(request_json).get("target_urls") or [])
+            db.add(UsageRecord(job_id=job.id, org=org,
+                               hosts=json.dumps(sorted({normalise(urlsplit(u).hostname or "") for u in targets}))))
             db.commit()
         except IntegrityError:
             # Another request with the same key won the race: it is this audit.

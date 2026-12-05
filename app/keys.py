@@ -20,6 +20,7 @@ Now:
 """
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import threading
@@ -161,8 +162,17 @@ def lookup(candidate: str):
                 return None
             found = SimpleNamespace(key_id=row.key_id, org=row.org, role=row.role)
             if row.last_used_at is None or now - row.last_used_at > _LAST_USED_EVERY:
-                row.last_used_at = now
-                db.commit()
+                # Telemetry only: a write that fails (a locked SQLite file, a
+                # read-only replica) must not turn a valid key into a 401.
+                try:
+                    row.last_used_at = now
+                    db.commit()
+                except Exception:
+                    try:
+                        db.rollback()
+                    except Exception:
+                        pass
+                    logging.getLogger(__name__).warning("Could not record last use of key %s", key_id)
             return found
     except Exception:
         # A database fault must not be read as "valid".

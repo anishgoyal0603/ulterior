@@ -270,7 +270,10 @@
     if (own.length) return own[own.length - 1].value;
     let row = labelEl.parentElement;
     for (let i = 0; row && i < 3; i++, row = row.parentElement) {
-      const t = textOf(row);
+      // Without struck parts: "<s>₹40</s> FREE <small>You save <b>₹40</b></small>"
+      // left the struck ₹40 in the row, so the saving's ₹40 node matched it
+      // and a free delivery became a ₹40 fee.
+      const t = unstruckText(row);
       if (t.length > 200) break;
       // ...nor a saving: "Delivery FREE <span>You save ₹40</span>" is free.
       const unconditional = t.replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ").replace(INCL_NOTE_RE, " ");
@@ -553,10 +556,16 @@
       // recurring plan: "Extended Warranty ₹299 (T&C apply)" and "I agree to
       // Auto-Renew ₹149/month" are charges (as on the server).
       const recurringWords = C.RECURRING_BILLING_PATTERNS.some((p) => p.test(label)) && !EMI_RE.test(label);
+      // A benefit that repeats ("Use my ₹50 monthly wallet balance", "Apply
+      // ₹100 monthly cashback") is not a plan unless it names one -- as on
+      // the server.
+      if (recurringWords && C.PREFERENCE_RE.test(label) && !C.PAID_PLAN_RE.test(label)) return;
       // A repeating plan with no price on the box ("I agree to auto-renew my
       // Pro membership monthly") is still a plan: "agree" must not drop it
       // as a preference, and "membership" must not make it a one-off add-on.
-      const unpricedPlan = !amounts.length && C.isUnpricedRecurringPlan(label);
+      // Judged on the label with its non-charge figures removed: "Auto-renew
+      // my Pro membership monthly (save ₹100)" has no price, only a saving.
+      const unpricedPlan = !amounts.length && C.isUnpricedRecurringPlan(priced);
       const pricedCharge = (amounts.length > 0 && (C.PAID_ADDON_RE.test(label) || recurringWords)) || unpricedPlan;
       if (C.BENEFIT_RE.test(label) && !pricedCharge) return;
       // A radio is one of a REQUIRED choice. Its default is only the shop's

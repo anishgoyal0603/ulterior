@@ -40,6 +40,25 @@ from urllib.parse import unquote, urlsplit
 ACTIVE_POLICY: contextvars.ContextVar = contextvars.ContextVar("ulterior_action_policy", default="read_only")
 POLICIES = ("read_only", "staging_sandbox")
 
+# Where an audit may go and where it may write (set with ACTIVE_POLICY by
+# app/tasks.py). A dict:
+#   "verified": the organisation's verified domains when domain verification
+#               is on -- the only hosts a page may be LOADED from (a redirect
+#               or a clicked link to any other host is refused) -- or None.
+#   "sandbox":  the verified domains marked sandbox_payments. staging_sandbox
+#               applies on these hosts ONLY; every other host, a payment
+#               gateway included, gets the read_only rules.
+# None (no scope): no host restriction, and staging_sandbox applies nowhere.
+ACTIVE_SCOPE: contextvars.ContextVar = contextvars.ContextVar("ulterior_audit_scope", default=None)
+
+
+def host_covered(domains, host: str) -> bool:
+    """Is `host` one of these domains or a subdomain of one ("www." ignored)?"""
+    host = (host or "").lower().rstrip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    return any(host == d or host.endswith("." + d) for d in (domains or ()))
+
 PAYMENT_HOSTS = (
     "razorpay.com", "paytm.in", "paytm.com", "payu.in", "payu.com", "payumoney.com", "cashfree.com",
     "ccavenue.com", "billdesk.com", "juspay.in", "instamojo.com", "phonepe.com", "easebuzz.in",
@@ -104,15 +123,21 @@ def is_payment_host(host: str) -> bool:
 
 
 def decide(policy: str, method: str, url: str, resource_type: str = "", body: Optional[str] = None,
-           is_navigation: bool = False) -> Optional[str]:
-    """None to allow, or the reason the request is refused."""
+           is_navigation: bool = False, sandbox_domains=None) -> Optional[str]:
+    """None to allow, or the reason the request is refused.
+
+    `sandbox_domains`: where staging_sandbox applies. None means "the whole
+    audit" (direct callers); NavigationGuard always passes the audit's own
+    sandbox domains, so a sandbox staging site that redirects to production
+    or posts to a live gateway gets the read_only rules there."""
     method = (method or "GET").upper()
     if carries_card_data(body):
         return "card data in a request"
-    if policy == "staging_sandbox":
-        return None
     parts = urlsplit(url)
     host = parts.hostname or ""
+    if policy == "staging_sandbox" and (sandbox_domains is None or (
+            host_covered(sandbox_domains, host) and not is_payment_host(host))):
+        return None
     path = unquote(parts.path or "/")
     navigates = is_navigation or resource_type == "document"
     if is_payment_host(host) and (method not in _SAFE_METHODS or navigates):
@@ -152,6 +177,23 @@ class ActionLog:
         if note not in self.refused:
             self.refused.append(note)
         return note
+
+
+def scope_for_job(db, org: Optional[str], target_urls: Optional[List[str]], require_verification: bool) -> Optional[dict]:
+    """The ACTIVE_SCOPE for one audit (see above). Adapter (fixture) audits
+    have no target URLs and no scope."""
+    if not target_urls or not org:
+        return None
+    try:
+        from app.models import VerifiedDomain
+        rows = (db.query(VerifiedDomain)
+                .filter(VerifiedDomain.org == org, VerifiedDomain.verified_at.isnot(None)).all())
+        return {"verified": tuple(r.domain for r in rows) if require_verification else None,
+                "sandbox": tuple(r.domain for r in rows if r.sandbox_payments)}
+    except Exception:
+        # Unknown: no sandbox anywhere and, if verification is required,
+        # nowhere to go -- never "anything goes".
+        return {"verified": () if require_verification else None, "sandbox": ()}
 
 
 def policy_for_job(db, org: Optional[str], target_urls: Optional[List[str]]) -> str:

@@ -126,7 +126,7 @@
   // buys something ("Add travel insurance and email me the policy"). Kept in
   // step with DOCUMENT_BOX_RE / PURCHASE_VERB_RE in detectors/vocab.py.
   const DOCUMENT_BOX_RE = /\b(e-?mail\s+me|send\s+me|receipt|certificate|invoice|polic(?:y|ies)|privacy|data\s+protection)\b/i;
-  const PURCHASE_VERB_RE = /\b(add|adding|buy|purchase|donate|contribute)\b/i;
+  const PURCHASE_VERB_RE = /\b(add|adding|buy|purchase|donate|contribute|auto[\s-]?renew(?:s|al|ing)?|renew|enrol+|enroll|activate|upgrade|subscribe)\b/i;
   function isDocumentOrPolicyBox(label) {
     return DOCUMENT_BOX_RE.test(label || "") && !PURCHASE_VERB_RE.test(label || "");
   }

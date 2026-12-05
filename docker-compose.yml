@@ -22,9 +22,17 @@
 # (private/metadata/rebinding defences). Verify a deployment with:
 #   docker compose exec worker python -m scripts.verify_isolation
 #
-# Keys (2.17, WS2): the API keys live in the database, hashed. Create the
-# first one after the first start:
-#   docker compose exec api python -m scripts.manage_keys create --org team --role superadmin --label operator
+# Keys (2.17, WS2): the API keys live in the database, hashed. In production
+# the api REFUSES TO START with no key at all, so `docker compose exec api`
+# cannot be used for the very first one (there is no running api to exec
+# into). Create it BEFORE the first `up`, in a one-off container:
+#   docker compose run --rm api python -m scripts.manage_keys create --org team --role superadmin --label operator
+#   docker compose up -d
+# (manage_keys creates the tables itself on an empty database.)
+#
+# LLM pass (optional, use_llm=true): the worker has no internet route, so it
+# reaches api.anthropic.com through the egress proxy (LLM_PROXY_URL below).
+# Leave ANTHROPIC_API_KEY empty to keep every audit offline.
 
 services:
   postgres:
@@ -138,6 +146,9 @@ services:
       EGRESS_PROXY_URL_TRUSTED: http://egress:8898
       ACTION_POLICY: read_only
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # The only way the optional LLM pass can reach api.anthropic.com from
+      # the internal-only backend network.
+      LLM_PROXY_URL: http://egress:8899
     # The worker runs a browser on untrusted sites: give it nothing extra,
     # and no network of its own -- `backend` is internal (no internet).
     security_opt: ["no-new-privileges:true"]

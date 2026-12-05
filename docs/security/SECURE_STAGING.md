@@ -60,6 +60,20 @@ are needed: the server runs as before, with auth off for local use. The
 steps below apply only when you start a production deployment
 (`APP_ENV=production`, `docker compose up`, or a hosting platform).
 
+### First start of a new `docker compose` deployment
+
+In production the api refuses to start while the database holds no key, so
+the first key is made in a one-off container BEFORE the first `up`
+(`docker compose exec` needs a running api, which there is not yet):
+
+```
+docker compose run --rm api python -m scripts.manage_keys create --org team --role superadmin --label operator
+docker compose up -d
+```
+
+`manage_keys` creates the tables itself on an empty database. Copy the key it
+prints; it is shown once.
+
 ### Migrating a running deployment (e.g. Railway) — only if one exists
 
 A 2.17+ production deployment refuses to start without `KEY_PEPPER`. It also
@@ -247,3 +261,31 @@ The next step after secure staging:
 2. Report per-pattern precision, recall and F1.
 
 Train or fine-tune a model only where that benchmark shows a weakness.
+
+---
+
+## 2.19 additions (fifteenth review)
+
+- **Pages load only from verified domains.** With domain verification on, the
+  browser refuses to open a page on any other host: a link, a form, a
+  script-driven navigation, and a redirect (each page load is fetched without
+  following redirects, and a redirect out of scope is refused; a longer chain
+  that lands elsewhere is closed before anything is captured). Before this,
+  verifying `attacker.example` and redirecting to another site audited that
+  site. A hosted checkout on another company's domain is therefore not
+  followed; the refusal is listed on the audit.
+- **The sandbox applies per host.** `staging_sandbox` relaxes the action rules
+  only on the organisation's sandbox domains. Every other host -- production,
+  a payment gateway -- gets the read-only rules in the same audit.
+- **Limits and usage survive deletion.** A small usage ledger row (organisation,
+  time, host names asked for; status and cost copied at deletion; no audited
+  content) is written with every audit and kept for `USAGE_RECORD_DAYS`.
+  Deleting audits no longer resets the 24-hour limits or erases `/usage`.
+  The per-domain limit counts a verified domain and its subdomains together,
+  and built-in audits count towards the organisation's limit.
+- **Domain verification fetch** connects to the address it checked (no second
+  DNS lookup), needs HTTP 200 and the token on a line of its own, and has its
+  own rate limit (`RATE_LIMIT_DOMAIN_VERIFY_PER_MINUTE`, default 10).
+- **Logs:** uvicorn's access and error lines are JSON too under
+  `LOG_FORMAT=json`, and secrets inside nested log fields are redacted. A
+  failed `last_used_at` write no longer rejects a valid key.

@@ -120,7 +120,9 @@
   let dropsInFlight = null, dropsAt = 0, communityEnabled = false;
   function loadDrops() {
     if (dropsInFlight || Date.now() - dropsAt < 60000) return dropsInFlight;
-    dropsInFlight = fetchDrops().finally(() => { dropsInFlight = null; dropsAt = Date.now(); });
+    // The cooldown starts only if Community Prices is still on: turned off
+    // mid-request and straight back on, the drops load again at once.
+    dropsInFlight = fetchDrops().finally(() => { dropsInFlight = null; if (communityEnabled) dropsAt = Date.now(); });
     return dropsInFlight;
   }
 
