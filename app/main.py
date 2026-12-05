@@ -303,7 +303,14 @@ def create_audit(payload: schemas.AuditJobCreate, db: Session = Depends(get_db),
             detail="Auditing a pasted URL needs a permission record: who allowed it "
                    "(owner_name, organisation, authority) and confirmed: true.",
         )
-    if config.REQUIRE_DOMAIN_VERIFICATION or config.IS_PRODUCTION:
+    # A retry of an audit already made (same Idempotency-Key) creates nothing,
+    # so it is not held to the daily limits: at the limit it used to get 429
+    # instead of its own audit. submit_audit_job() still checks the request
+    # is the same one.
+    retry_of_existing = bool(idempotency_key and idempotency_key.strip()) and db.query(models.AuditJob).filter(
+        models.AuditJob.org == caller.org, models.AuditJob.idempotency_key == idempotency_key.strip(),
+        models.AuditJob.status.notin_(("failed", "cancelled"))).first() is not None
+    if (config.REQUIRE_DOMAIN_VERIFICATION or config.IS_PRODUCTION) and not retry_of_existing:
         # DG1: only domains this organisation has proved it controls, and
         # within the per-domain / per-organisation daily limits. The
         # organisation's limit counts every audit, built-in ones too (they

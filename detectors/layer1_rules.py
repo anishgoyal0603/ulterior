@@ -434,6 +434,9 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         # ..."0% convenience fee" says the same.
         if re.search(r"\b(free|no|zero|waived)\b[^.\n]*$|(?<![\d.])0(?:\.0+)?\s*%\s*$", before):
             continue
+        # ...and after: "Convenience fee: 0%", "Convenience fee (0%)".
+        if re.match(r"(\s+(fees?|charges?))?\s*(?:is|are)?[\s:\-–—(]*0(?:\.0+)?\s*%", after):
+            continue
         # "Inclusive of all delivery charges", "Including convenience fee",
         # "₹0 delivery fee": the charge is said to be nothing extra.
         if re.search(r"\b(incl\.?|inclusive(\s+of)?|including|includes?)\b[^.\n]*$|(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,])\s*$", before):
@@ -449,7 +452,9 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         # them reported honest shops for drip pricing at PROVABLE.
         if re.search(r"\b(cash\s+on|pay\s+on|estimated|standard|express|fast|same[\s-]?day|next[\s-]?day)\s+$", before):
             first_clause = re.split(r"[\n;|•·]|(?<!\brs)\.(?!\d)", after, maxsplit=1)[0]
-            if not _CHARGE_NOUN.search(name) and not _POSITIVE_MONEY.search(first_clause):
+            # The price may come first: "₹49 standard delivery".
+            price_before = re.search(_POSITIVE_MONEY.pattern + r"\s*(?:for\s+)?(?:\w+\s+)?$", before, re.IGNORECASE)
+            if not _CHARGE_NOUN.search(name) and not _POSITIVE_MONEY.search(first_clause) and not price_before:
                 continue
         if re.match(r"\s+(by|in|on|within|date|time|address|available|options?|details|status|tracking)\b", after):
             continue
@@ -458,7 +463,10 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         # A struck-out price before the word ("Delivery Fee: <s>₹40</s> FREE"
         # renders as "Delivery Fee: ₹40 FREE") is still free.
         if re.match(r"(\s+(fees?|charges?))?\s*(?:is|are)?[\s:\-–—(]*"
-                    r"(?:(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?\s+(?=free|nil|waived))?"
+                    # ...with a dash, a bracket or ₹0 after it: "₹40 — FREE",
+                    # "₹40 (FREE)", "₹40 ₹0".
+                    r"(?:(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?[\s\-–—(]+"
+                    r"(?=free|nil|waived|(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,])))?"
                     r"(free|nil|waived|included|inclusive|"
                     r"(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,]))", after):
             continue
@@ -477,7 +485,9 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         clause = re.sub(r"(?:free|waived)?\s*(?:on\s+orders?\s+)?(?:above|over|under|below|upto|up\s+to|min(?:imum)?)\s*"
                         r"(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", " ", clause)
         if (_POSITIVE_MONEY.search(clause)
-                or re.search(_POSITIVE_MONEY.pattern + r"\s*(?:for\s+|towards\s+)?$", before, re.IGNORECASE)
+                # ...or one tier word between: "₹49 standard delivery".
+                or re.search(_POSITIVE_MONEY.pattern + r"\s*(?:for\s+|towards\s+)?"
+                             r"(?:(?:standard|express|fast|regular|normal|home)\s+)?$", before, re.IGNORECASE)
                 or re.match(r"\s*(\s(fees?|charges?|cost|extra|additional|applicable|chargeable)\b|\s*[:\-–]?\s*\+)", after)
                 or re.search(r"(\+|\b(plus|extra|additional|applicable))\s*$", before)):
             return True
@@ -603,7 +613,10 @@ def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
             return bool(_FEE_WORDS.search(name) or CHARGE_ADDON_ROW_RE.search(name))
         goods = None
         product_rows = [li for li in last.line_items if (li.get("price") or 0) > 0 and not _is_charge_row(li)]
-        if qty == 1 and len(product_rows) >= 2:
+        # Whatever the quantity: each checkout row's price is already its line
+        # total ("USB-C Cable (Qty: 2) ₹398"), so "Qty: 2" on one product does
+        # not make a second product a hidden charge.
+        if len(product_rows) >= 2:
             goods = round(sum(li["price"] for li in product_rows), 2)
             undisclosed = [li for li in undisclosed if _is_charge_row(li)]
             # The products are itemised, so only rounding is tolerated here.
@@ -631,7 +644,7 @@ def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
             layer=1,
             explanation=(f"Price disclosed at '{first.step_name}' was "
                          f"{format_money(first.price, cur)}"
-                         + (f" each ({format_money(base, cur)} for {qty})" if qty > 1 else "")
+                         + (f" each ({format_money(base, cur)} for {qty})" if qty > 1 and not goods else "")
                          + (f" (the products in the basket come to {format_money(goods, cur)})" if goods else "")
                          + f", but the final total at "
                          f"'{last.step_name}' is {format_money(final_total, cur)} -- "

@@ -27,6 +27,17 @@ from datetime import datetime, timezone
 
 CORRELATION_ID: contextvars.ContextVar = contextvars.ContextVar("ulterior_correlation_id", default=None)
 KEY_ID: contextvars.ContextVar = contextvars.ContextVar("ulterior_key_id", default=None)
+# A per-request dict set by the middleware BEFORE the endpoint runs. The key
+# id is written INTO it (not into a context variable) by the auth dependency:
+# a sync dependency runs in a worker thread on a copy of the context, so a
+# KEY_ID.set() there was lost as soon as it returned. Mutating the shared
+# dict is seen by the endpoint, the error handler and the middleware.
+REQUEST_INFO: contextvars.ContextVar = contextvars.ContextVar("ulterior_request_info", default=None)
+
+
+def current_key_id():
+    info = REQUEST_INFO.get()
+    return KEY_ID.get() or (info.get("key_id") if isinstance(info, dict) else None)
 
 _PATTERNS = [
     (re.compile(r"\b(ult_[0-9a-f]{12})_[A-Za-z0-9_-]{16,}"), r"\1_[REDACTED]"),
@@ -64,15 +75,23 @@ def redact_secrets(text: str) -> str:
     return text
 
 
+# Keys whose VALUE is a secret whatever it looks like: {"password": "hunter2"}.
+# Not "key_id" -- the public half of an API key, logged on purpose.
+_SECRET_KEY_RE = re.compile(r"(?i)(?:^|[-_])(password|passwd|pwd|secret|token|api[-_]?key|apikey|authorization|"
+                            r"cookie|set-cookie|pepper|passphrase|private[-_]?key)$")
+
+
 def _redact_value(value, depth: int = 0):
     """Strings redacted; dicts, lists and tuples walked (secrets inside
-    `extra={"request": {...}}` were logged as they were)."""
+    `extra={"request": {...}}` were logged as they were). A value under a
+    secret-named key is replaced outright."""
     if depth > 6:
         return value
     if isinstance(value, str):
         return redact_secrets(value)
     if isinstance(value, dict):
-        return {k: _redact_value(v, depth + 1) for k, v in value.items()}
+        return {k: ("[REDACTED]" if isinstance(k, str) and _SECRET_KEY_RE.search(k) and v not in (None, "")
+                    else _redact_value(v, depth + 1)) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return type(value)(_redact_value(v, depth + 1) for v in value)
     return value
@@ -81,8 +100,14 @@ def _redact_value(value, depth: int = 0):
 class SecretRedactionFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            record.msg = redact_secrets(record.getMessage())
-            record.args = ()
+            if record.name.startswith("uvicorn.access") and isinstance(record.args, tuple) and record.args:
+                # uvicorn's AccessFormatter unpacks these five values itself;
+                # emptying them crashed every request line in text mode.
+                record.msg = redact_secrets(str(record.msg))
+                record.args = tuple(_redact_value(a) for a in record.args)
+            else:
+                record.msg = redact_secrets(record.getMessage())
+                record.args = ()
             if record.exc_info and not record.exc_text:
                 record.exc_text = logging.Formatter().formatException(record.exc_info)
             if record.exc_text:
@@ -93,7 +118,7 @@ class SecretRedactionFilter(logging.Filter):
             if getattr(record, "correlation_id", None) is None:
                 record.correlation_id = CORRELATION_ID.get()
             if getattr(record, "key_id", None) is None:
-                record.key_id = KEY_ID.get()
+                record.key_id = current_key_id()
         except Exception:
             pass
         return True

@@ -431,15 +431,20 @@ _RECURRING_PRICE_RE = re.compile(
     re.IGNORECASE,
 )
 # A prize is not a price: "Win ₹500 weekly in our newsletter".
-_PRIZE_RE = re.compile(r"\b(?:win|won|winners?|prizes?|giveaway|contest|lucky\s+draw|reward\s+of)\b", re.IGNORECASE)
+# Not "won": "We won Editor's Choice" next to a plan is not a prize.
+_PRIZE_RE = re.compile(r"\b(?:win|winners?|prizes?|giveaway|contest|lucky\s+draw|reward\s+of)\b", re.IGNORECASE)
 
 
 def _recurring_price(text: str):
-    """A recurring price in `text`, or None (a prize does not count)."""
-    m = _RECURRING_PRICE_RE.search(text or "")
-    if m and _PRIZE_RE.search(text or ""):
-        return None
-    return m
+    """The first recurring price in `text` that is not a prize, or None.
+    The prize wording must be in the same clause as the figure: a contest
+    elsewhere on the page does not cancel a real plan's price."""
+    text = text or ""
+    for m in _RECURRING_PRICE_RE.finditer(text):
+        near = text[max(0, m.start() - 50):m.end() + 40]
+        if not _PRIZE_RE.search(near):
+            return m
+    return None
 
 COMMITMENT_CTA = [
     r"\bstart (my )?(free )?trial\b", r"\bsubscribe\b", r"\bstart (my )?membership\b",

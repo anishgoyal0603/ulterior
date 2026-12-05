@@ -149,7 +149,8 @@
     const t = label || "";
     if (!RECURRING_BILLING_PATTERNS.some((p) => p.test(t)) || INSTALMENT_RE.test(t)) return false;
     if (parseAmounts(t).length) return false;
-    if (/\bfree\b|मुफ़्त|मुफ्त/i.test(t)) return false;
+    // As on the server: "Complimentary monthly membership", "(no fee)".
+    if (/\b(?:free|complimentary|no\s+(?:extra\s+)?(?:cost|charges?|fees?))\b|मुफ़्त|मुफ्त/i.test(t)) return false;
     return PAID_PLAN_RE.test(t) && !PREFERENCE_RE.test(t) && !MAIL_SIGNUP_RE.test(t) && !isDocumentOrPolicyBox(t);
   }
 

@@ -250,11 +250,13 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
         supplied = request.headers.get("x-correlation-id") or ""
         cid = supplied if _CID_RE.fullmatch(supplied) else uuid.uuid4().hex[:16]
         request.state.correlation_id = cid
-        from .logging_setup import CORRELATION_ID
+        from .logging_setup import CORRELATION_ID, REQUEST_INFO
         token = CORRELATION_ID.set(cid)
+        info_token = REQUEST_INFO.set({})
         try:
             response = await call_next(request)
         finally:
+            REQUEST_INFO.reset(info_token)
             CORRELATION_ID.reset(token)
         response.headers["X-Correlation-ID"] = cid
         return response

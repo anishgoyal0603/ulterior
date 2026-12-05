@@ -44,19 +44,27 @@ Only then download the PDF and send it.
 
 ## 4. Organisations and keys
 
-Write keys as `org:key` in `API_KEYS`:
+Since 2.17 keys live in the database, hashed with `KEY_PEPPER`, one
+organisation and one role each. Make them with `scripts/manage_keys.py`:
 
 ```
-API_KEYS=team:<team key>,parkhya:<parkhya key>
-ADMIN_API_KEYS=<team key>
+python -m scripts.manage_keys create --org team --role superadmin --label operator
+python -m scripts.manage_keys create --org parkhya --role org_admin --label "Parkhya admin"
+python -m scripts.manage_keys create --org parkhya --role member --label dashboard --expires-days 90
+python -m scripts.manage_keys list
+python -m scripts.manage_keys revoke <key_id>
 ```
 
 - A key sees only its own organisation's audits, reports, evidence,
   comparisons and summary. Another organisation's audit answers "not found".
-- Plain keys (no `org:`) belong to the team. Audits made before 2.4 belong to the team.
-- Admin keys see every organisation and can delete. Never give a customer an admin key.
-- Generate a key: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+- `member` runs and reads audits; `org_admin` also deletes them and manages its
+  organisation's keys; `superadmin` is the Ulterior operator. Never give a
+  customer a `superadmin` key.
+- `API_KEYS` / `ADMIN_API_KEYS` are only for moving an older deployment's keys
+  into the database (`ALLOW_LEGACY_ENV_KEYS=true`, then `manage_keys import-env`).
+  See `docs/security/SECURE_STAGING.md`.
 - Per organisation, at most `MAX_ACTIVE_AUDITS_PER_ORG` audits (default 3) can be queued or running.
+- Local development (`APP_ENV=development`) needs no keys and no `KEY_PEPPER`.
 
 Customers do not log in themselves yet (accounts with passwords are the next
 milestone). During the managed pilot the team runs audits and sends reports.
@@ -90,8 +98,14 @@ lists what is no longer observed, still observed and new.
       fails with "Permission denied" on the screenshot folder. On Railway set
       `RAILWAY_RUN_UID=0` for that service only if you cannot change the
       volume's owner, and know that it runs the crawler as root again.
-- [ ] `API_KEYS` with organisation keys; `ADMIN_API_KEYS` set explicitly
-      (production refuses to start without it).
+- [ ] `KEY_PEPPER` set (48+ random characters), and the first key made BEFORE
+      the first start (`docker compose run --rm api python -m scripts.manage_keys
+      create --org team --role superadmin --label operator`) -- production
+      refuses to start without both. No `API_KEYS` unless migrating
+      (`docs/security/SECURE_STAGING.md`).
+- [ ] `REQUIRE_DOMAIN_VERIFICATION` on, `ACTION_POLICY=read_only`, and the
+      browsers behind the egress service (`EGRESS_PROXY_URL`) -- all required
+      in production.
 - [ ] `PUBLIC_BASE_URL` = this deployment's public https address (production
       refuses to start with the 127.0.0.1 default while the demo is on).
 - [ ] `TRUST_PROXY_HEADERS=true` and `TRUSTED_PROXY_HOPS=1` behind Railway/nginx.
@@ -126,6 +140,7 @@ rebinding (a hostname that answers "public" to the first lookup and
 "169.254.169.254" to the browser's own lookup). `EGRESS_PROXY=off` disables it
 for diagnosing a site; leave it on otherwise.
 
-Still to do before customers run audits themselves: put the worker in its own
-network that can reach the internet only through an egress proxy, and prove in
-staging that direct connections to internal addresses fail.
+In `docker-compose.yml` (2.17) the worker is on an internal-only network and
+reaches the internet only through the `egress` service. Prove it on the
+staging host with `docker compose exec worker python -m scripts.verify_isolation`
+and keep the report (`docs/security/SECURE_STAGING.md`).

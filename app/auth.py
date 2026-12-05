@@ -143,8 +143,15 @@ def require_caller(
     caller = authenticate(candidate)
     if caller is not None:
         request.state.key_id = caller.key_id
-        from .logging_setup import KEY_ID
-        KEY_ID.set(caller.key_id)
+        # Into the request's shared dict (see logging_setup.REQUEST_INFO):
+        # a context-variable set here is lost when this sync dependency's
+        # worker thread returns.
+        from .logging_setup import KEY_ID, REQUEST_INFO
+        info = REQUEST_INFO.get()
+        if isinstance(info, dict):
+            info["key_id"] = caller.key_id
+        else:
+            KEY_ID.set(caller.key_id)
         return caller
     if not candidate and _auth_disabled():
         return Caller(key=DEV_KEY_ID, org=config.DEFAULT_ORG, role="superadmin")

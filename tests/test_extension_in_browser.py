@@ -633,6 +633,21 @@ def test_auto_renewing_plans_with_a_saving_or_a_policy_note_are_repeating_charge
     assert not any("cashback" in f["detail"] for f in dp12)
 
 
+def test_split_span_prices_rebates_and_complimentary_plans(ctx, fresh, site):
+    """Sixteenth review: "<span>₹</span><span>70</span><span>.80</span>" is
+    ₹70.80 (joined with spaces it read as ₹70 and the fee was lost); a
+    "-₹50" rebate is not a paid add-on; a complimentary monthly membership
+    is not a repeating charge."""
+    fresh.goto(f"{site}/shop/r16-product.html")
+    results_for(ctx, "r16-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/r16-checkout.html")
+    r = results_for(ctx, "r16-checkout.html", want=lambda r: r.get("total") and r.get("fees"))
+    assert r["total"]["value"] == "₹527.80", r.get("total")
+    assert any(f["value"] == "₹70.80" for f in r.get("fees", [])), r.get("fees")
+    assert not {"DP-02", "DP-12"} & set(codes(r)), r["findings"]
+
+
 def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):
     fresh.goto(f"{site}/shop/multi-product.html")
     results_for(ctx, "multi-product.html", want=lambda r: r.get("page") == "product")

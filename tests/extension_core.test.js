@@ -433,5 +433,35 @@ test("the row's amount is read without struck prices", () => {
   assert.ok(src.includes("C.isUnpricedRecurringPlan(priced)"));
 });
 
+// --- sixteenth code review (December 2026) ----------------------------------
+test("complimentary or no-fee repeating memberships are not plans", () => {
+  for (const l of ["Complimentary monthly membership ( )", "Enrol in monthly loyalty membership (no fee)",
+                   "Monthly membership at no extra cost"]) {
+    assert.strictEqual(C.isUnpricedRecurringPlan(l), false, l);
+  }
+  assert.strictEqual(C.isUnpricedRecurringPlan("Auto-renew my Pro membership monthly"), true);
+});
+
+test("EMI notes after ';', a dash or in brackets are cut off, the plan price stays", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "extension", "src", "detect.js"), "utf8");
+  const m = src.match(/const withoutEmi = \(t\) => String\(t \|\| ""\)\.split\((\/.*\/)\)/);
+  assert.ok(m, "withoutEmi not found");
+  const split = eval(m[1]);
+  const EMI = /\b(emi|emis|instal+ments?|pay\s*later|no[\s-]cost)\b/i;
+  const keep = (t) => t.split(split).filter((s) => s && !EMI.test(s)).join(" ");
+  for (const [line, price] of [["Pro Annual Plan ₹1,999/year — No-Cost EMI available", "₹1,999/year"],
+                               ["Pro ₹499/month; No-Cost EMI", "₹499/month"],
+                               ["Pro ₹499/month (No-Cost EMI available)", "₹499/month"]]) {
+    const out = keep(line);
+    assert.ok(out.includes(price) && !/EMI/.test(out), line + " -> " + out);
+  }
+});
+
+test("a credit on an unpriced box is not a paid add-on", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "extension", "src", "detect.js"), "utf8");
+  assert.ok(src.includes("C.parseAmounts(label).some((a) => a.value <= 0)"));
+  assert.ok(!src.includes("C.parseAmounts(label).some((a) => a.value === 0)"));
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

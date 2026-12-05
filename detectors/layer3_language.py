@@ -341,16 +341,28 @@ def _call_anthropic(button_texts: List[str], choice_labels: List[str] = ()) -> d
     # Through LLM_PROXY_URL when set: the compose worker has no internet
     # route of its own, only the egress proxy.
     from app.config import LLM_PROXY_URL
+    http_client = None
     if LLM_PROXY_URL:
         import httpx
-        client = anthropic.Anthropic(timeout=30.0, max_retries=1,
-                                     http_client=httpx.Client(proxy=LLM_PROXY_URL, timeout=30.0))
+        http_client = httpx.Client(proxy=LLM_PROXY_URL, timeout=30.0)
+        client = anthropic.Anthropic(timeout=30.0, max_retries=1, http_client=http_client)
     else:
         client = anthropic.Anthropic(timeout=30.0, max_retries=1)
-    resp = client.messages.create(
-        model="claude-sonnet-4-6", max_tokens=700, system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": content}],
-    )
+    try:
+        resp = client.messages.create(
+            model="claude-sonnet-4-6", max_tokens=700, system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": content}],
+        )
+    finally:
+        # One call per page: its connection pool must not outlive it.
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+        if http_client is not None:
+            http_client.close()
     # COST1: the model's own token counts go on the audit's cost record.
     try:
         from app.costs import add_llm_usage

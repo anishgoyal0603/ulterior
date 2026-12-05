@@ -97,27 +97,36 @@ def _http_token(domain: str) -> str:
         infos = socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)
     except socket.gaierror as e:
         raise UnsafeURLError(f"Could not resolve hostname: {domain}") from e
-    ips = sorted({i[4][0] for i in infos})
+    # IPv4 first (most containers have no IPv6 route), then each address in
+    # turn: sorting the strings put "2606:..." before "93.x" and only that
+    # one address was tried.
+    ips = sorted({i[4][0] for i in infos}, key=lambda ip: (":" in ip, ip))
     if not ips or any(_is_private_or_reserved(ip) for ip in ips):
         raise UnsafeURLError(f"'{domain}' resolves to a private/internal address -- not fetched.")
-    pinned = ips[0]
     context = ssl.create_default_context()
+    last_error = None
+    for pinned in ips:
+        class _Pinned(http.client.HTTPSConnection):
+            def connect(self, _ip=pinned):
+                raw = socket.create_connection((_ip, 443), timeout=self.timeout)
+                self.sock = context.wrap_socket(raw, server_hostname=domain)
 
-    class _Pinned(http.client.HTTPSConnection):
-        def connect(self):
-            raw = socket.create_connection((pinned, 443), timeout=self.timeout)
-            self.sock = context.wrap_socket(raw, server_hostname=domain)
-
-    conn = _Pinned(domain, 443, timeout=10, context=context)
-    try:
-        conn.request("GET", WELL_KNOWN_PATH, headers={"User-Agent": "Ulterior-domain-verification/1.0",
-                                                      "Host": domain})
-        resp = conn.getresponse()
-        if resp.status != 200:
-            raise ValueError(f"HTTP {resp.status}")
-        return resp.read(1024).decode("utf-8", "replace")
-    finally:
-        conn.close()
+        conn = _Pinned(domain, 443, timeout=10, context=context)
+        try:
+            conn.request("GET", WELL_KNOWN_PATH, headers={"User-Agent": "Ulterior-domain-verification/1.0",
+                                                          "Host": domain})
+            resp = conn.getresponse()
+        except (OSError, http.client.HTTPException) as e:
+            last_error = e          # this address did not answer: try the next
+            conn.close()
+            continue
+        try:
+            if resp.status != 200:
+                raise ValueError(f"HTTP {resp.status}")
+            return resp.read(1024).decode("utf-8", "replace")
+        finally:
+            conn.close()
+    raise last_error or OSError(f"could not connect to {domain}")
 
 
 def _token_in_file(token: str, body: str) -> bool:

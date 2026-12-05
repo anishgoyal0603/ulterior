@@ -237,7 +237,18 @@
    *  line-through inside it). Labels are short, so this walk is cheap. */
   function unstruckText(el) {
     if (!el.firstElementChild) return textOf(el);
-    const parts = [];
+    // Text nodes are joined WITHOUT a space when only inline elements lie
+    // between them: a split price (<span>₹</span><span>70</span><span>.80</span>)
+    // must stay "₹70.80" -- joined with spaces it read as ₹70 and the row's
+    // amount was lost. Crossing a block/flex/cell boundary, or a skipped
+    // struck part, still separates with a space ("Delivery Fee FREE").
+    const isInline = (e) => /^(inline|contents)$/.test(getComputedStyle(e).display || "");
+    const blockAncestors = (node) => {
+      const out = [];
+      for (let p = node.parentElement; p && p !== el; p = p.parentElement) if (!isInline(p)) out.push(p);
+      return out;
+    };
+    let out = "", prev = null, skipped = false;
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let n;
     while ((n = walker.nextNode())) {
@@ -251,9 +262,17 @@
           break;
         }
       }
-      if (!struck) parts.push(n.nodeValue);
+      if (struck) { skipped = true; continue; }
+      if (prev) {
+        const a = blockAncestors(prev), b = blockAncestors(n);
+        const sameBlocks = a.length === b.length && a.every((x, i) => x === b[i]);
+        out += (skipped || !sameBlocks) ? " " : "";
+      }
+      out += n.nodeValue;
+      prev = n;
+      skipped = false;
     }
-    return C.normalizeQuotes(parts.join(" ")).replace(/\s+/g, " ").trim();
+    return C.normalizeQuotes(out).replace(/\s+/g, " ").trim();
   }
 
   function amountForLabel(labelEl) {
@@ -584,7 +603,8 @@
       }
       // A free or ₹0 extra adds nothing to the bill ("Free Gift Wrap (₹0)",
       // "Complimentary 1-year Warranty"), as on the server.
-      if (!amounts.length && (C.parseAmounts(label).some((a) => a.value === 0)
+      // ...nor a credit: "Membership rebate -₹50" takes money off.
+      if (!amounts.length && (C.parseAmounts(label).some((a) => a.value <= 0)
                               || /\b(free|complimentary|included|no\s+charges?|no\s+fees?|no\s+(?:extra\s+)?cost|at\s+no\s+cost)\b/i.test(label))) return;
       // No price: only an unambiguous paid extra counts, and never an
       // acknowledgement, card tokenisation or a document sent to you ("I
@@ -1022,7 +1042,9 @@
     // does with lines. Cutting at "." broke on "Rs. 1,083/month" (leaving
     // "/month" behind), and on text with its line breaks removed a single
     // "No-cost EMI available" wiped out a whole plan card.
-    const withoutEmi = (t) => String(t || "").split(/\n+|[·•|]|\.\s+(?=[A-Z])/)
+    // Same separators as the server's _SEGMENT_SPLIT: also ";", brackets and
+    // a spaced dash ("Pro ₹1,999/year — No-Cost EMI").
+    const withoutEmi = (t) => String(t || "").split(/\n+|\s*[·•|;()]\s*|\s+[—–-]\s+|\.\s+(?=[A-Z])/)
       .filter((seg) => !EMI_RE.test(seg)).join(" \n ");
     let cta = null, box = null;
     for (const el of document.querySelectorAll(CLICKABLE)) {

@@ -175,30 +175,41 @@ class NavigationGuard:
                     and self._is_allowed(url) and not self._action_refusal(route.request)):
                 # A redirect is followed by the browser WITHOUT passing
                 # through this handler again, so a verified page answering
-                # "302 -> another site" took the audit there. The page is
-                # fetched here, redirects not followed, and a redirect out
-                # of scope is refused before the browser sees it. (A longer
-                # chain is caught after the fact by the framenavigated check
-                # below.)
+                # "302 -> another site" took the audit there. The whole chain
+                # is walked here first, hop by hop with redirects not
+                # followed, and refused at the first hop that leaves scope --
+                # before anything is sent to that host. Only then is the
+                # first answer handed to the browser. (If a server answers
+                # differently the second time, the framenavigated check below
+                # still closes the page before anything is captured.)
                 try:
-                    resp = route.fetch(max_redirects=0)
+                    first = route.fetch(max_redirects=0)
                 except Exception:
                     try:
                         route.abort()
                     except Exception:
                         pass
                     return
-                location = resp.headers.get("location") if 300 <= resp.status < 400 else None
-                if location:
-                    target = urljoin(url, location)
+                resp, current = first, url
+                for _hop in range(10):
+                    location = resp.headers.get("location") if 300 <= resp.status < 400 else None
+                    if not location:
+                        break
+                    target = urljoin(current, location)
                     reason = self._host_refusal(target)
                     if reason is None and not self._is_allowed(target):
                         reason = "it resolves somewhere this crawler must not go"
                     if reason:
                         refuse_page(route, target, reason)
                         return
+                    try:
+                        resp = route.fetch(url=target, max_redirects=0,
+                                           method="GET" if resp.status in (301, 302, 303) else None)
+                    except Exception:
+                        break       # e.g. http -> https: left to the framenavigated check
+                    current = target
                 try:
-                    route.fulfill(response=resp)
+                    route.fulfill(response=first)
                 except Exception:
                     pass
                 return
