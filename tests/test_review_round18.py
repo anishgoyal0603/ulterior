@@ -77,7 +77,9 @@ def test_a_job_past_its_time_limit_is_failed_and_stops(monkeypatch):
         db.add(job)
         db.commit()
         jid = job.id
-    monkeypatch.setattr(config, "MAX_AUDIT_SECONDS", 0)
+    # Already past the limit, whatever the clock's resolution (Windows
+    # ticks every ~16 ms, so 0 could read "not yet").
+    monkeypatch.setattr(config, "MAX_AUDIT_SECONDS", -1)
     seen = {}
 
     def walk(adapter, screenshot_dir=None, should_stop=None):

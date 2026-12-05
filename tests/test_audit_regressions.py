@@ -253,16 +253,16 @@ def test_the_limiter_forgets_idle_buckets():
     """Entries were emptied of timestamps but never removed, so the dict grew
     forever -- one permanent entry per IP per path, and the middleware runs
     before routing so 404s counted too."""
-    fresh = SlidingWindowLimiter()
+    # A fake clock, not the real one: the sweep's timing then cannot depend
+    # on how long the machine has been up or how coarse its clock is.
+    from app import middleware as mw
+    now = [1_000_000.0]
+    fresh = SlidingWindowLimiter(clock=lambda: now[0])
     for i in range(200):
         fresh.check(f"ip{i}:default", 60, 60)
     assert len(fresh._hits) == 200
-    # Age every bucket past the TTL, then force an eviction sweep.
-    import time as _time
-    from app import middleware as mw
-    for bucket in fresh._hits.values():
-        bucket[-1] = _time.monotonic() - (mw._BUCKET_TTL_SECONDS + 10)
-    fresh._last_evict = 0.0
+    # Time passes beyond the TTL; the next request sweeps the idle buckets.
+    now[0] += mw._BUCKET_TTL_SECONDS + mw._EVICT_EVERY_SECONDS + 10
     fresh.check("someone-new:default", 60, 60)
     assert len(fresh._hits) == 1, f"idle buckets were not evicted: {len(fresh._hits)}"
 

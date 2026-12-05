@@ -142,7 +142,9 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
             stops the browser within one page instead of after the walk --
             and so does losing the job to another attempt, or running past
             MAX_AUDIT_SECONDS."""
-            if _deadline_time.monotonic() > deadline:
+            # ">=": on Windows the monotonic clock ticks every ~16 ms, so a
+            # check made in the same tick as the start read "not yet".
+            if _deadline_time.monotonic() >= deadline:
                 _time_out(job_id, attempt)
                 return True
             with SessionLocal() as check:
@@ -595,7 +597,7 @@ def _heartbeat(job_id: int, stop: threading.Event, attempt: Optional[int] = None
         # A heartbeat says "making progress". Past the wall-clock limit it
         # stops saying so: the job is failed, and a browser hung on a hostile
         # page no longer looks healthy for ever.
-        if _t.monotonic() - started > config.MAX_AUDIT_SECONDS:
+        if _t.monotonic() - started >= config.MAX_AUDIT_SECONDS:
             logger.warning("Audit job %s passed MAX_AUDIT_SECONDS; marking it failed", job_id)
             _time_out(job_id, attempt)
             return
