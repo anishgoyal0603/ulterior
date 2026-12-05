@@ -126,6 +126,11 @@
     addresses entered, record what the pages showed, and store the findings with screenshots. Text taken
     from audited pages is redacted before storage. Audits are deleted automatically after the retention period set on
     the server (30 days by default), and only a limited number are kept.</p>
+  <p>Two small records outlive a deleted audit, and hold none of what the audited pages showed: a usage record
+    (which organisation ran an audit, when, the host names it was asked to visit, and what it cost to run),
+    kept about 13 months for daily limits and billing; and a deletion record (which audit was deleted, when,
+    why and by which key, and that nothing of it was left), kept about 13 months as proof of deletion.
+    Public-demo records are kept for a day and a week respectively.</p>
   <p>Community prices are stored as product id, price and date, kept for about 13 months, and served as
     daily medians. Nothing about who sent them is stored.</p>
   <p>Reports sent from the extension are stored with the website name, page type, version and findings

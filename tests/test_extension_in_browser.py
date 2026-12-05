@@ -663,6 +663,22 @@ def test_inline_block_and_flex_split_prices_and_a_ticked_opt_out(ctx, fresh, sit
     assert "DP-11" in codes(r), r["findings"]
 
 
+def test_one_text_node_fees_and_totals_and_hidden_or_repeated_wording(ctx, fresh, site):
+    """Eighteenth review: "₹40 · Free above ₹499" is a ₹40 fee (not ₹499);
+    "₹497 incl. ₹82 GST" is a ₹497 total (not ₹82); a hidden checkbox's
+    wording is not reported, and the same wording twice is one finding."""
+    fresh.goto(f"{site}/shop/r18-product.html")
+    results_for(ctx, "r18-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/r18-checkout.html")
+    r = results_for(ctx, "r18-checkout.html", want=lambda r: r.get("total") and r.get("fees"))
+    assert r["total"]["value"] == "₹497", r.get("total")
+    assert [f["value"] for f in r.get("fees", [])] == ["₹40"], r.get("fees")
+    dp11 = [f for f in r["findings"] if f["code"] == "DP-11"]
+    assert len(dp11) == 1, dp11
+    assert "not receiving updates" not in json.dumps(dp11)
+
+
 def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):
     fresh.goto(f"{site}/shop/multi-product.html")
     results_for(ctx, "multi-product.html", want=lambda r: r.get("page") == "product")

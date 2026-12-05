@@ -61,6 +61,9 @@ def _mentions_amount(text: str, amount: float) -> bool:
     return re.search(pattern, haystack, re.IGNORECASE) is not None
 
 
+_MRP_RE = re.compile(r"\bm\.?\s?r\.?\s?p\.?[^\d₹\n]{0,12}(?:[₹$€£]|rs\.?|inr)?\s*[\d,]+(?:\.\d+)?", re.IGNORECASE)
+
+
 def _indian_grouping(n: int) -> str:
     """1234567 -> 12,34,567 (how Indian shops write it)."""
     s = str(n)
@@ -113,6 +116,9 @@ _NOT_A_TOTAL = re.compile(
     r"\b(savings?|saved|save|discounts?|cash\s*back|off|rewards?|points|coins|m\.?r\.?p\.?|"
     # Not bare "value": "Total Order Value ₹1,299" IS the total.
     r"original\s+price|list\s+price|retail\s+(?:price|value)|worth|"
+    # "Total Wallet Balance ₹200", "Total credits", "Refund total".
+    # Not bare "balance": "Balance payable ₹457" IS what is owed.
+    r"wallet|(?:account|gift\s*card|available|points)\s+balance|credits?|deposits?|refunds?|"
     r"you\s+saved|total\s+(items?|qty|quantity)|"
     # "Total GST ₹82" / "Total fees ₹109" under the real total: a component.
     r"total\s+(tax(es)?|gst|vat|cess|fees?|charges?|surcharges?|shipping|delivery|handling|convenience|packaging)|"
@@ -438,14 +444,22 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         before = lowered[max(0, m.start() - 25):m.start()]
         after = lowered[m.end():m.end() + 30]
         # ..."0% convenience fee" says the same.
-        if re.search(r"\b(free|no|zero|waived)\b[^.\n]*$|(?<![\d.])0(?:\.0+)?\s*%\s*$", before):
+        # The "free"/"no" must be in the same item: "Free returns · Delivery
+        # Fee ₹40" and "No-cost EMI · Delivery Fee ₹40" are two statements,
+        # and the first said nothing about the fee. Nor may the word already
+        # be about something else ("free returns", "no-cost EMI").
+        neg = re.search(r"\b(free|no|zero|waived)\b[^.\n;|•·,()—–]*$", before)
+        if neg and not re.search(r"\b(returns?|exchanges?|replacements?|emi|cost\s+emi|gst|tax(es)?|"
+                                 r"cancell?ation|installation|interest)\b", neg.group(0)):
+            continue
+        if re.search(r"(?<![\d.])0(?:\.0+)?\s*%\s*$", before):
             continue
         # ...and after: "Convenience fee: 0%", "Convenience fee (0%)".
         if re.match(r"([ \t]+(fees?|charges?))?[ \t]*(?:is|are)?[ \t:\-–—(]*0(?:\.0+)?[ \t]*%", after):
             continue
         # "Inclusive of all delivery charges", "Including convenience fee",
         # "₹0 delivery fee": the charge is said to be nothing extra.
-        if re.search(r"\b(incl\.?|inclusive(\s+of)?|including|includes?)\b[^.\n]*$|(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,])\s*$", before):
+        if re.search(r"\b(incl\.?|inclusive(\s+of)?|including|includes?)\b[^.\n;|•·,()—–]*$|(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,])\s*$", before):
             continue
         # Mentions of the word that are not a charge: a payment method ("Cash
         # on Delivery"), a speed or date ("Express delivery", "Delivery by
@@ -510,8 +524,11 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
 
 _CHARGE_NOUN = re.compile(r"\b(fees?|charges?|tax(es)?|gst|surcharges?|cess)\b", re.IGNORECASE)
 # "Free" that describes something else, not the fee: "Free returns".
+# ...nor a condition: "free above ₹499", "free on orders over ₹499", "free
+# with Prime" says when the fee is waived -- the fee itself was disclosed.
 _NOT_FREE_NOUN = (r"(?![ \t]+(?:returns?|replacements?|exchanges?|trials?|gifts?|cancell?ations?|emis?|"
-                  r"warrant(?:y|ies)|install\w*|delivery|shipping|samples?|wrapping)\b)")
+                  r"warrant(?:y|ies)|install\w*|delivery|shipping|samples?|wrapping|"
+                  r"above|over|beyond|on|for|with|if|when|after|till|until|upto|up\s+to|min(?:imum)?)\b)")
 _POSITIVE_MONEY = re.compile(r"(?:[₹$€£]|\brs\.?|\binr)\s*(?:[1-9][\d,]*(?:\.\d+)?|0\.\d*[1-9])", re.IGNORECASE)
 
 
@@ -644,7 +661,12 @@ def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
         if not undisclosed:
             return violations
 
-        stated_total = _mentions_amount(first.full_text, final_total)
+        # Only a figure the page gives as a PRICE counts as stating the
+        # total: not "Free delivery on orders above ₹499", "Save ₹499" or
+        # "M.R.P. ₹499" -- a ₹399 product with ₹100 of fees comes to exactly
+        # that ₹499, and matching the banner silenced DP-08.
+        stated_total = _mentions_amount(_MRP_RE.sub(" ", strip_non_charge_amounts(first.full_text or "")),
+                                        final_total)
         if stated_total:
             return violations
 

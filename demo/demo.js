@@ -186,6 +186,8 @@ async function runAudit() {
       }
       const seconds = Math.round((Date.now() - started) / 1000);
       if (job.status === "running") setStatus(`Walking the funnel\u2026 ${seconds}s`, false);
+      // Queued behind other audits: say so, with the time waited.
+      if (job.status === "pending") setStatus(`Waiting for a free browser\u2026 ${seconds}s`, false);
 
       if (job.status === "done" || job.status === "failed" || job.status === "cancelled") {
         stopped = true;

@@ -343,7 +343,12 @@
     const btn = $("report-send");
     btn.disabled = true;
     try {
-      const r = await sendReport(C.buildReportPayload(current));
+      // Exactly what the person just read in the preview -- not a fresh
+      // build from a page that may have changed since.
+      let shown;
+      try { shown = JSON.parse($("report-json").textContent); } catch (e) { shown = null; }
+      if (!shown) throw new Error("the preview could not be read; open it again.");
+      const r = await sendReport(shown);
       $("report-status").textContent = `Sent. Thank you - report #${Number(r.id)} will be reviewed by a person.`;
       $("report-preview").hidden = true;
     } catch (e) {

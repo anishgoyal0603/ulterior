@@ -82,6 +82,10 @@ def create_key(db, org: str, role: str = "member", label: str = "", created_by: 
     org = (org or "").strip().lower()
     if not config._ORG_NAME.match(org):
         raise KeyError_("Organisation names are lowercase letters, digits, '-' or '_' (max 40).")
+    # The public demo's runs belong to no customer: a key for that name
+    # would see (and, as org_admin, delete) them.
+    if org == (config.DEMO_ORG or "").lower():
+        raise KeyError_(f"'{org}' is reserved for the public demo.")
     if role not in ROLES:
         raise KeyError_(f"Role must be one of {', '.join(ROLES)}.")
     key_id = secrets.token_hex(6)
@@ -177,6 +181,22 @@ def lookup(candidate: str):
     except Exception:
         # A database fault must not be read as "valid".
         return None
+
+
+def is_known_key(candidate: str) -> bool:
+    """Does the database hold a key with this credential's key id -- active
+    or not? A revoked or expired key must be refused outright, never handed
+    on to the API_KEYS fallback (which still holds it during a migration)."""
+    from .db import SessionLocal
+    from .models import ApiKey
+    parts = split_key(candidate)
+    if not parts:
+        return False
+    try:
+        with SessionLocal() as db:
+            return db.query(ApiKey.id).filter(ApiKey.key_id == parts[0]).first() is not None
+    except Exception:
+        return True          # unknown: refuse rather than fall back
 
 
 _count_cache = {"at": 0.0, "n": None}

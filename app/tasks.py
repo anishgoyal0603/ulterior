@@ -115,6 +115,7 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
     final_dir = os.path.join(DEFAULT_EVIDENCE_DIR, f"job_{job_id}")
     work_dir = None
     scope_tokens = []
+    cost = None          # what the run cost, kept on cancelled and failed audits too
     try:
         job = db.get(AuditJob, job_id)
         if job is None:
@@ -133,10 +134,17 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
                 job.attempts = attempt = 1
                 db.commit()
 
+        import time as _deadline_time
+        deadline = _deadline_time.monotonic() + config.MAX_AUDIT_SECONDS
+
         def should_stop() -> bool:
             """Checked by the walker before every step, so "Stop this audit"
             stops the browser within one page instead of after the walk --
-            and so does losing the job to another attempt."""
+            and so does losing the job to another attempt, or running past
+            MAX_AUDIT_SECONDS."""
+            if _deadline_time.monotonic() > deadline:
+                _time_out(job_id, attempt)
+                return True
             with SessionLocal() as check:
                 row = check.get(AuditJob, job_id)
                 return (row is None or bool(row.cancel_requested) or row.status != "running"
@@ -202,7 +210,7 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
         # the retention period ends) in case the person wants to look.
         if job.cancel_requested:
             done = db.execute(sa_update(AuditJob).where(*_fenced(job_id, attempt)).values(
-                status="cancelled", site_name=site_name, completed_at=_utcnow(),
+                status="cancelled", site_name=site_name, completed_at=_utcnow(), cost_json=json.dumps(cost),
                 error_message=("Cancelled before it finished. No findings were recorded; "
                                "screenshots taken so far are kept until the retention period ends."))).rowcount
             if done == 1:
@@ -283,7 +291,7 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
                 *_fenced(job_id, attempt),
                 func.coalesce(AuditJob.cancel_requested, 0) == 1,
             ).values(
-                status="cancelled", site_name=site_name, completed_at=_utcnow(),
+                status="cancelled", site_name=site_name, completed_at=_utcnow(), cost_json=json.dumps(cost),
                 error_message=("Cancelled before it finished. No findings were recorded; "
                                "screenshots taken so far are kept until the retention period ends."))).rowcount
             if stopped == 1:
@@ -332,9 +340,11 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
         # Fenced too: a stalled attempt that fails late must not mark failed
         # a job its replacement is running or has finished.
         where = _fenced(job_id, attempt) if attempt is not None else [AuditJob.id == job_id]
+        failed_values = dict(status="failed", completed_at=_utcnow(), error_message=message)
+        if cost is not None:
+            failed_values["cost_json"] = json.dumps(cost)
         try:
-            db.execute(sa_update(AuditJob).where(*where).values(
-                status="failed", completed_at=_utcnow(), error_message=message))
+            db.execute(sa_update(AuditJob).where(*where).values(**failed_values))
             db.commit()
         except Exception:
             logger.exception("Could not mark audit job %s failed on its own session", job_id)
@@ -392,7 +402,7 @@ def submit_audit_job(adapter_name: Optional[str] = None, target_urls: Optional[L
                      use_llm: bool = False, auto_discover: bool = False,
                      authorization: Optional[dict] = None, org: Optional[str] = None,
                      idempotency_key: Optional[str] = None, enforce_limit: bool = True,
-                     created_by_key: Optional[str] = None) -> int:
+                     created_by_key: Optional[str] = None, daily_limits: bool = False) -> int:
     if not adapter_name and not target_urls:
         raise ValueError("Provide either adapter_name or target_urls.")
     if adapter_name and target_urls:
@@ -423,7 +433,8 @@ def submit_audit_job(adapter_name: Optional[str] = None, target_urls: Optional[L
     # transaction-scoped advisory lock on the workspace.
     with _submit_lock:
         return_id = _submit_locked(db, org, idempotency_key, same_request, request_json, adapter_name,
-                                   authorization, enforce_limit, created_by_key)
+                                   authorization, enforce_limit, created_by_key,
+                                   daily_limits_for=(target_urls or []) if daily_limits else None)
     if return_id is None:
         raise RuntimeError("audit was not created")
     job_id, created = return_id
@@ -436,7 +447,7 @@ _submit_lock = threading.Lock()
 
 
 def _submit_locked(db, org, idempotency_key, same_request, request_json, adapter_name,
-                   authorization, enforce_limit, created_by_key=None):
+                   authorization, enforce_limit, created_by_key=None, daily_limits_for=None):
     try:
         if db.get_bind().dialect.name == "postgresql":
             from sqlalchemy import text
@@ -459,6 +470,12 @@ def _submit_locked(db, org, idempotency_key, same_request, request_json, adapter
                 # row gives the key up so the new one can hold it.
                 existing.idempotency_key = None
                 db.flush()
+
+        if daily_limits_for is not None:
+            # Under the same lock as the insert, so concurrent requests from
+            # one organisation cannot both pass the last free slot.
+            from .domains import check_daily_limits
+            check_daily_limits(db, org, daily_limits_for)
 
         active = (db.query(AuditJob)
                   .filter(AuditJob.status.in_(("pending", "running")),
@@ -551,8 +568,37 @@ def claim(job_id: int) -> Optional[dict]:
         return request
 
 
+_TIMED_OUT_MESSAGE = ("Stopped: the audit took longer than the {secs}-second limit (MAX_AUDIT_SECONDS). "
+                      "No findings were recorded.")
+
+
+def _time_out(job_id: int, attempt: Optional[int]) -> None:
+    """Mark a job that ran past MAX_AUDIT_SECONDS failed (fenced to this
+    attempt). should_stop() then sees it is no longer running and the walker
+    stops at its next step; the result write is refused by the fence."""
+    try:
+        with SessionLocal() as db:
+            where = _fenced(job_id, attempt) if attempt is not None else [AuditJob.id == job_id,
+                                                                        AuditJob.status == "running"]
+            db.execute(sa_update(AuditJob).where(*where).values(
+                status="failed", completed_at=_utcnow(),
+                error_message=_TIMED_OUT_MESSAGE.format(secs=config.MAX_AUDIT_SECONDS)))
+            db.commit()
+    except Exception:
+        logger.exception("Could not time out audit job %s", job_id)
+
+
 def _heartbeat(job_id: int, stop: threading.Event, attempt: Optional[int] = None) -> None:
+    import time as _t
+    started = _t.monotonic()
     while not stop.wait(config.JOB_HEARTBEAT_SECONDS):
+        # A heartbeat says "making progress". Past the wall-clock limit it
+        # stops saying so: the job is failed, and a browser hung on a hostile
+        # page no longer looks healthy for ever.
+        if _t.monotonic() - started > config.MAX_AUDIT_SECONDS:
+            logger.warning("Audit job %s passed MAX_AUDIT_SECONDS; marking it failed", job_id)
+            _time_out(job_id, attempt)
+            return
         try:
             with SessionLocal() as db:
                 # Only this attempt's heartbeat keeps the job alive.

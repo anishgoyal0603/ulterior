@@ -102,7 +102,11 @@ def detect_interface_interference(trace: FunnelTrace) -> List[Violation]:
                                f"{decline.font_size_px}px")
             if not reasons:
                 continue
-            tier = CORROBORATED if len(reasons) >= 2 else INDICATIVE
+            # Bigger text makes a bigger button: area and font size are ONE
+            # signal (size). Corroborated needs an independent second one --
+            # a decline that is also hard to read (below 3:1) -- as in the
+            # extension.
+            tier = CORROBORATED if (contrast < LOW_CONTRAST_THRESHOLD and len(reasons) >= 2) else INDICATIVE
             violations.append(Violation(
                 pattern_code="DP-06", pattern_name=BY_CODE["DP-06"].name,
                 step_name=state.step_name,

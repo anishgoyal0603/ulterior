@@ -163,6 +163,8 @@ MAX_AUDITS_PER_ORG_PER_DAY = max(1, int(os.environ.get("MAX_AUDITS_PER_ORG_PER_D
 # How long the usage ledger (one small row per audit, kept after the audit is
 # deleted, for the daily limits and GET /usage) is kept. 0 = for ever.
 USAGE_RECORD_DAYS = int(os.environ.get("USAGE_RECORD_DAYS", "400"))
+# How long proof of a deletion (no audited content) is kept. 0 = for ever.
+DELETION_RECORD_DAYS = int(os.environ.get("DELETION_RECORD_DAYS", "400"))
 # The address the crawler's traffic leaves from, shown to customers so they
 # can allowlist it. Set it once the staging host has a stable IP.
 EGRESS_PUBLIC_IP = os.environ.get("EGRESS_PUBLIC_IP", "").strip()
@@ -202,6 +204,9 @@ AUDIT_WORKERS = max(1, int(os.environ.get("AUDIT_WORKERS", "4")))
 RUN_AUDIT_WORKERS = os.environ.get("RUN_AUDIT_WORKERS", "true").strip().lower() in ("1", "true", "yes")
 JOB_HEARTBEAT_SECONDS = max(2, int(os.environ.get("JOB_HEARTBEAT_SECONDS", "15")))
 JOB_STALE_SECONDS = max(10, int(os.environ.get("JOB_STALE_SECONDS", "180")))
+# The longest one audit may run. Past it the job is marked failed and its
+# heartbeat stops, so a hung browser cannot hold a worker for ever.
+MAX_AUDIT_SECONDS = max(30, int(os.environ.get("MAX_AUDIT_SECONDS", "300")))
 JOB_MAX_ATTEMPTS = max(1, int(os.environ.get("JOB_MAX_ATTEMPTS", "2")))
 JOB_SWEEP_SECONDS = max(2, int(os.environ.get("JOB_SWEEP_SECONDS", "30")))
 # Queued + running audits one organisation may have at once.

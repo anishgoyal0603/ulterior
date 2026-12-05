@@ -139,13 +139,20 @@
     // in the page: if one timer appears or disappears in between, position
     // pairs two different timers.
     const idOf = (f) => (f.ctx || "").replace(/\d+/g, "#").replace(/\s+/g, " ").trim().slice(0, 60);
-    found.forEach((f) => samples.set(idOf(f), { first: f.sec, at: t0, ctx: f.ctx }));
+    // Two timers with the same words ("Offer ends in ...") cannot be told
+    // apart: they overwrote each other, and a reorder paired the wrong two.
+    // Such timers are not judged at all.
+    const counts = (list) => list.reduce((m, f) => m.set(idOf(f), (m.get(idOf(f)) || 0) + 1), new Map());
+    const firstCounts = counts(found);
+    found.forEach((f) => { if (firstCounts.get(idOf(f)) === 1) samples.set(idOf(f), { first: f.sec, at: t0, ctx: f.ctx }); });
     await new Promise((r) => setTimeout(r, 3500));
     if (routeKey() !== route || gen !== timerGeneration) return;   // moved on: stale readings
     const again = D.findCountdowns();
+    const againCounts = counts(again);
     const findings = [];
     for (const cur of again) {
       const id = idOf(cur);
+      if (againCounts.get(id) !== 1) continue;
       const before = samples.get(id);
       if (!before) continue;
       const elapsed = (Date.now() - before.at) / 1000;

@@ -538,7 +538,11 @@ def test_built_in_audits_count_towards_the_organisations_limit(monkeypatch):
     src = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
     block = src[src.index("def create_audit"):src.index("def get_audit")]
     assert "if payload.target_urls and (config.REQUIRE_DOMAIN_VERIFICATION" not in block
-    assert "check_daily_limits(db, caller.org, payload.target_urls or [])" in block
+    # (round 18 moved the check inside the submit lock: built-in audits are
+    # passed to it with an empty URL list)
+    assert "daily_limits=daily_limits" in block
+    tasks_src = (ROOT / "app" / "tasks.py").read_text(encoding="utf-8")
+    assert "daily_limits_for=(target_urls or []) if daily_limits else None" in tasks_src
 
 
 def test_the_submitting_key_is_stored_with_the_audit_in_one_commit(monkeypatch):

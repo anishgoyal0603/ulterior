@@ -310,18 +310,12 @@ def create_audit(payload: schemas.AuditJobCreate, db: Session = Depends(get_db),
     retry_of_existing = bool(idempotency_key and idempotency_key.strip()) and db.query(models.AuditJob).filter(
         models.AuditJob.org == caller.org, models.AuditJob.idempotency_key == idempotency_key.strip(),
         models.AuditJob.status.notin_(("failed", "cancelled"))).first() is not None
-    if (config.REQUIRE_DOMAIN_VERIFICATION or config.IS_PRODUCTION) and not retry_of_existing:
-        # DG1: only domains this organisation has proved it controls, and
-        # within the per-domain / per-organisation daily limits. The
-        # organisation's limit counts every audit, built-in ones too (they
-        # used to skip the check entirely).
-        from . import domains
+    daily_limits = (config.REQUIRE_DOMAIN_VERIFICATION or config.IS_PRODUCTION) and not retry_of_existing
+    from . import domains
+    if daily_limits and config.REQUIRE_DOMAIN_VERIFICATION and payload.target_urls:
+        # DG1: only domains this organisation has proved it controls.
         try:
-            if config.REQUIRE_DOMAIN_VERIFICATION and payload.target_urls:
-                domains.require_verified(db, caller.org, payload.target_urls)
-            domains.check_daily_limits(db, caller.org, payload.target_urls or [])
-        except domains.LimitExceeded as e:
-            raise HTTPException(status_code=429, detail=str(e))
+            domains.require_verified(db, caller.org, payload.target_urls)
         except ValueError as e:
             raise HTTPException(status_code=403, detail=str(e))
     try:
@@ -332,7 +326,14 @@ def create_audit(payload: schemas.AuditJobCreate, db: Session = Depends(get_db),
                                   if payload.authorization else None,
                                   org=caller.org,
                                   idempotency_key=(idempotency_key or "").strip() or None,
-                                  created_by_key=caller.key_id)
+                                  created_by_key=caller.key_id,
+                                  # The per-domain / per-organisation daily
+                                  # limits are counted INSIDE the submit lock:
+                                  # checked out here, two requests at once
+                                  # both passed. Built-in audits count too.
+                                  daily_limits=daily_limits)
+    except domains.LimitExceeded as e:
+        raise HTTPException(status_code=429, detail=str(e))
     except UnsafeURLError as e:
         # Safe to echo -- ssrf_guard's messages never contain internal
         # paths or secrets, only the rejected URL/hostname and the reason.

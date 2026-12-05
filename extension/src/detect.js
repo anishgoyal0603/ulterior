@@ -216,8 +216,12 @@
     let mrp = null;
     for (const a of shown) {
       if (a === price || a.value <= price.value * 1.02 || !box.contains(a.el)) continue;
-      const prev = a.el.previousSibling;
-      const before = prev ? (prev.textContent || "").slice(-20) : "";
+      // The text just before it: a text node, or -- across whitespace -- the
+      // previous ELEMENT ("<span>M.R.P.</span> <span>₹2,499</span>").
+      let prev = a.el.previousSibling;
+      let before = prev ? (prev.textContent || "") : "";
+      if (!before.trim() && a.el.previousElementSibling) before = a.el.previousElementSibling.textContent || "";
+      before = before.slice(-20);
       if (a.struck || /m\.?\s*r\.?\s*p/i.test(a.text + " " + before)) mrp = Math.max(mrp || 0, a.value);
     }
     return mrp;
@@ -329,8 +333,17 @@
           .replace(INCL_NOTE_RE, " "))
           .some((x) => uncondValues.includes(x.value)));
       if (nodes.length) {
-        if (free && nodes.every((a) => a.value <= 0)) return 0;
-        return nodes[nodes.length - 1].value;
+        // The node's amount with ITS notes removed: "₹40 · Free above ₹499"
+        // is ₹40 (not ₹499), "₹457 incl. ₹82 GST" is ₹457 (not ₹82), "₹457
+        // You save ₹100" is ₹457. amountNodes() keeps the LAST figure of a
+        // text node, which in those cases is the note's.
+        const cleanValue = (a) => {
+          const c = C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ")
+            .replace(INCL_NOTE_RE, " ").replace(/\([^)]*\)/g, " "));
+          return c.length ? c[c.length - 1].value : a.value;
+        };
+        if (free && nodes.every((a) => cleanValue(a) <= 0)) return 0;
+        return cleanValue(nodes[nodes.length - 1]);
       }
       if (free) return 0;
     }
@@ -648,9 +661,16 @@
 
   function trickWordingFindings(state) {
     const findings = [];
+    const seen = new Set();
     choiceControls().forEach((el) => {
+      // Only what the shopper can see (a closed modal's boxes, the hidden
+      // twin of a responsive layout are not shown), and each wording once.
+      if (!isVisible(el) && !(el.tagName === "INPUT" && el.closest("label") && isVisible(el.closest("label")))) return;
       const label = labelTextFor(el);
       if (!label || label.length > 300) return;
+      const key = label.toLowerCase().replace(/\s+/g, " ").trim();
+      if (seen.has(key)) return;
+      seen.add(key);
       if (C.DOUBLE_NEGATIVE_PATTERNS.some((p) => p.test(label))) {
         findings.push({
           code: "DP-11", tier: "indicative",
@@ -1102,8 +1122,9 @@
       const fg = C.parseColor(cs.color);
       const ratio = fg ? seenContrast(el, fg) : 21;
       if (size >= 11 && ratio >= 3) continue;
+      // One signal (small OR faint) is indicative; both together corroborate.
       findings.push({
-        code: "DP-05", tier: "corroborated",
+        code: "DP-05", tier: (size < 11 && ratio < 4.5) ? "corroborated" : "indicative",
         title: "What you will be charged after the trial is in fine print",
         detail: `"${C.clip(C.redact(textOf(el)), 110)}" is drawn at ${size.toFixed(0)}px and ${ratio.toFixed(1)}:1 contrast.`,
         evidence: { fine_print: C.clip(C.redact(textOf(el)), 140), font_size: `${size.toFixed(1)}px`,
@@ -1111,7 +1132,10 @@
       });
       break;
     }
-    if (!C.CANCEL_INFO_RE.test(body)) {
+    // The cancellation words must be ON the page, visibly: textContent also
+    // holds <script> JSON and display:none text, and those silenced DP-05.
+    const visibleText = String(document.body.innerText || "").slice(0, 40000);
+    if (!C.CANCEL_INFO_RE.test(visibleText)) {
       findings.push({
         code: "DP-05", tier: "indicative",
         title: "No way to cancel is mentioned where you sign up",

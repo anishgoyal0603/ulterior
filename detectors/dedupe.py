@@ -18,6 +18,9 @@ IDENTITY: Dict[str, Tuple[str, ...]] = {
     "DP-09": ("disclosure_text",),
     "DP-11": ("quoted_text",),
     "DP-13": ("signature", "href", "anchor_text"),
+    # The same pop-up coming back at steps 2, 3 and 4 is one nagging
+    # finding with the later steps listed, as in the extension.
+    "DP-10": ("modal_signature",),
     # The same price card or the same page-wide right-click block, captured
     # again at every step of a single-page app.
     "DPAF-SN-RP": ("claimed_was_price", "claimed_now_price"),

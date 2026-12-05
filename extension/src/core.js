@@ -264,7 +264,11 @@
     // "All fees included", "Delivery charges are included"
     "\\b(fees?|charges?)\\s+(are\\s+)?(included|inclusive|waived)\\b",
     // "Delivery charges: FREE", "Fee ₹0", "Delivery charges: Rs. 0"
-    "\\b(fees?|charges?)\\s*[:\\-–]?\\s*(free|nil|waived|(₹|rs\\.?|inr)\\s*0+(?:\\.0+)?(?![\\d.,])|0+(?:\\.0+)?(?![\\d.,]))",
+    // ...also after a dash or in brackets: "Delivery Fee — FREE", "Delivery
+    // Fee (FREE)", "Convenience fee: 0%" (as on the server).
+    "\\b(fees?|charges?)[ \\t:\\-–—(]*(free\\b(?![ \\t]+(returns?|exchanges?|replacements?|trials?|gifts?|delivery|shipping))|nil|waived|(₹|rs\\.?|inr)\\s*0+(?:\\.0+)?(?![\\d.,])|0+(?:\\.0+)?\\s*%|0+(?:\\.0+)?(?![\\d.,]))",
+    // "0% convenience fee"
+    "(?<![\\d.])0(?:\\.0+)?\\s*%\\s+(\\w+\\s+)?(fees?|charges?)\\b",
     // "₹0 delivery fee"
     "(₹|rs\\.?|inr)\\s*0+(?:\\.0+)?(?![\\d.,])\\s+(\\w+\\s+)?(fees?|charges?)\\b",
   ].join("|"), "gi");

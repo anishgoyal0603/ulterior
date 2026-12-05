@@ -32,12 +32,26 @@
 
   function setJourney(j) { P.Session.set(KEY, j); }
 
+  // An amount that is a condition or an offer, not the card's price: "Free
+  // delivery above ₹499", "Lock this price @ ₹99", "Save ₹200" -- in the
+  // amount's own text or in the element just before it.
+  const NOT_CARD_PRICE = /\b(above|over|under|below|min(imum)?|lock|freeze|hold|save|off|cashback|emi)\b[^₹\d]{0,20}$/i;
+  function noiseBefore(a) {
+    const prevEl = a.el && a.el.previousElementSibling;
+    const prevText = (a.el && a.el.previousSibling && a.el.previousSibling.textContent) || "";
+    const before = (prevText.trim() ? prevText : (prevEl ? prevEl.textContent : "")) || "";
+    const own = String(a.text || "");
+    const lead = own.slice(0, Math.max(0, own.search(/₹|rs\.?|inr/i)));
+    return NOT_CARD_PRICE.test(before.slice(-40)) || NOT_CARD_PRICE.test(lead) || /@\s*$/.test(lead);
+  }
+
   function cardFor(target) {
     let n = target;
     for (let i = 0; n && i < 8; i++, n = n.parentElement) {
       const t = D.textOf(n);
       if (t.length > 1500) break;
-      const amounts = D.amountNodes(n, 40).filter((a) => !a.struck && a.value > 0 && !NOT_PRICE.test(a.text));
+      const amounts = D.amountNodes(n, 40).filter((a) => !a.struck && a.value > 0 && !NOT_PRICE.test(a.text)
+                                                       && !noiseBefore(a));
       if (!amounts.length) continue;
       let best = amounts[0];
       for (const a of amounts) if (a.fontSize > best.fontSize + 0.5) best = a;

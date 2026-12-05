@@ -113,7 +113,12 @@ class SecretRedactionFilter(logging.Filter):
             if record.exc_text:
                 record.exc_text = redact_secrets(record.exc_text)
             for k, v in list(vars(record).items()):
-                if k not in _STANDARD and isinstance(v, (str, dict, list, tuple)):
+                if k in _STANDARD:
+                    continue
+                # extra={"password": "..."}: the NAME says it is a secret.
+                if _SECRET_KEY_RE.search(k) and v not in (None, ""):
+                    setattr(record, k, "[REDACTED]")
+                elif isinstance(v, (str, dict, list, tuple)):
                     setattr(record, k, _redact_value(v))
             if getattr(record, "correlation_id", None) is None:
                 record.correlation_id = CORRELATION_ID.get()

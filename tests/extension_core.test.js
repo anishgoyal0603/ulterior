@@ -493,5 +493,28 @@ test("a ticked opt-out is not a pre-selected add-on", () => {
   assert.ok(C.isOptOutLabel("Do not add Travel Insurance ₹199"));
 });
 
+// --- eighteenth code review (December 2026) ---------------------------------
+test("a fee said to be free after a dash, in brackets or at 0% is not a disclosed charge", () => {
+  for (const t of ["Delivery Fee — FREE", "Delivery Fee (FREE)", "Convenience fee: 0%", "0% convenience fee"]) {
+    assert.strictEqual(C.disclosesCharges(t), false, t);
+  }
+  for (const t of ["Delivery Fee ₹40", "Delivery fee ₹40 · Free returns", "Delivery charges extra"]) {
+    assert.strictEqual(C.disclosesCharges(t), true, t);
+  }
+});
+
+test("detector hygiene from the eighteenth review is in place", () => {
+  const read = (p) => require("fs").readFileSync(require("path").join(__dirname, "..", "extension", p), "utf8");
+  const detect = read("src/detect.js");
+  const trick = detect.slice(detect.indexOf("function trickWordingFindings"), detect.indexOf("// ---------------------------------------------------- confirm shaming"));
+  assert.ok(trick.includes("isVisible(el)") && trick.includes("seen.has(key)"));
+  assert.ok(detect.includes("a.el.previousElementSibling"));
+  assert.ok(detect.includes('tier: (size < 11 && ratio < 4.5) ? "corroborated" : "indicative"'));
+  assert.ok(detect.includes("String(document.body.innerText || \"\").slice(0, 40000)"));
+  assert.ok(detect.includes("return cleanValue(nodes[nodes.length - 1]);"));
+  assert.ok(read("src/content.js").includes("if (againCounts.get(id) !== 1) continue;"));
+  assert.ok(read("src/journey.js").includes("!noiseBefore(a)"));
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

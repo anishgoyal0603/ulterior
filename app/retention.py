@@ -85,7 +85,13 @@ def delete_jobs(db, jobs, reason: str, deleted_by: str = "system") -> dict:
 def _keep_usage(db, job) -> None:
     """Copy what the usage ledger needs from an audit about to be deleted."""
     from .models import UsageRecord
-    ledger = db.query(UsageRecord).filter(UsageRecord.job_id == job.id).first()
+    # This organisation's newest row for this id: on an older SQLite file an
+    # id can have been used twice, and the older audit's row must not be
+    # overwritten with the newer one's cost.
+    ledger = (db.query(UsageRecord).filter(UsageRecord.job_id == job.id, UsageRecord.org == job.org)
+              .order_by(UsageRecord.id.desc()).first())
+    if ledger is not None and job.created_at and ledger.created_at and ledger.created_at < job.created_at - timedelta(minutes=1):
+        ledger = None        # an older audit that had the same id
     if ledger is None:
         ledger = UsageRecord(job_id=job.id, org=job.org, created_at=job.created_at, hosts=_hosts_of(job))
         db.add(ledger)
@@ -125,16 +131,24 @@ def _finish_deletions(plan, reason: str, deleted_by: str) -> dict:
             "files_removed": files, "verified": verified}
 
 
-def verify_deleted(job_id: int, evidence) -> tuple:
-    """(True, []) when nothing of this audit remains; else what does."""
+def verify_deleted(job_id: int, evidence, db=None) -> tuple:
+    """(True, []) when nothing of this audit remains; else what does. Pass
+    `db` to reuse a session (deletion_report checks many at once)."""
     import glob
     leftovers = []
-    with SessionLocal() as db:
-        if db.get(AuditJob, job_id) is not None:
+
+    def _rows(session):
+        if session.get(AuditJob, job_id) is not None:
             leftovers.append("audit row")
-        n = db.query(ViolationRecord).filter(ViolationRecord.job_id == job_id).count()
+        n = session.query(ViolationRecord).filter(ViolationRecord.job_id == job_id).count()
         if n:
             leftovers.append(f"{n} finding row(s)")
+
+    if db is not None:
+        _rows(db)
+    else:
+        with SessionLocal() as own:
+            _rows(own)
     paths, folder = evidence
     if folder and os.path.exists(folder):
         leftovers.append("evidence folder")
@@ -255,6 +269,15 @@ def purge_expired() -> int:
         (db.query(UsageRecord).filter(UsageRecord.org == config.DEMO_ORG,
                                       UsageRecord.created_at < now_naive - timedelta(days=1))
          .delete(synchronize_session=False))
+        # Deletion proofs: a week for public-demo runs (evicted all the
+        # time, and nobody's data), DELETION_RECORD_DAYS for customers.
+        (db.query(DeletionRecord).filter(DeletionRecord.org == config.DEMO_ORG,
+                                         DeletionRecord.deleted_at < now_naive - timedelta(days=7))
+         .delete(synchronize_session=False))
+        if config.DELETION_RECORD_DAYS > 0:
+            (db.query(DeletionRecord)
+             .filter(DeletionRecord.deleted_at < now_naive - timedelta(days=config.DELETION_RECORD_DAYS))
+             .delete(synchronize_session=False))
 
         # Community prices: their own, longer age limit, and a count cap.
         if config.COMMUNITY_RETENTION_DAYS > 0:
@@ -349,7 +372,7 @@ def deletion_report(days: int = 30) -> dict:
                              "verified_then": bool(r.verified), "still_gone": True, "leftovers": [],
                              "note": "id reused by a newer audit"})
                 continue
-            ok, leftovers = verify_deleted(r.job_id, ([], job_evidence_dir(r.job_id)))
+            ok, leftovers = verify_deleted(r.job_id, ([], job_evidence_dir(r.job_id)), db=db)
             rows.append({"job_id": r.job_id, "org": r.org, "reason": r.reason, "deleted_at": str(r.deleted_at),
                          "verified_then": bool(r.verified), "still_gone": ok, "leftovers": leftovers})
     return {"days": days, "deletions": len(rows), "all_still_gone": all(x["still_gone"] for x in rows),

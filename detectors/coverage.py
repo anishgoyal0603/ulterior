@@ -16,6 +16,7 @@ every pattern, one of:
 The page requirements are deliberately simple and visible here, so a reader
 can check them against the walk itself.
 """
+import re
 from typing import Iterable, List
 
 from detectors.taxonomy import DARK_PATTERNS
@@ -28,6 +29,20 @@ _BILLING_WORDS = ("per month", "/month", "/mo", "monthly", "per year", "/year", 
 
 def _text(states) -> str:
     return " ".join((getattr(s, "full_text", "") or "").lower() for s in states)
+
+
+_ONE_PRICE = re.compile(r"(?:[₹$€£]|\brs\.?|\binr)\s*[\d,]+", re.IGNORECASE)
+
+
+def _has_price_promise(states) -> bool:
+    """Did any page before the last carry a button or link promising ONE
+    price -- the only input DP-07 can check? Two priced pages alone are not
+    enough: with no such promise the detector had nothing to test."""
+    for s in states[:-1]:
+        for c in list(getattr(s, "buttons", []) or []) + list(getattr(s, "links", []) or []):
+            if len(_ONE_PRICE.findall(getattr(c, "text", "") or "")) == 1:
+                return True
+    return False
 
 
 def assess_coverage(trace, observed_codes: Iterable[str]) -> List[dict]:
@@ -98,8 +113,10 @@ def assess_coverage(trace, observed_codes: Iterable[str]) -> List[dict]:
         "DP-05": need("cancel" in roles or "signup" in roles or any(w in text for w in _SUBSCRIPTION_WORDS),
                       "No subscription, trial or cancellation page was in scope."),
         "DP-06": need(with_pairs, "No decline option next to an accept option was found to compare."),
-        "DP-07": need(len(priced) >= 2, "Fewer than two priced pages, so an advertised price could not be "
-                                        "compared with a later one."),
+        "DP-07": need(len(priced) >= 2 and _has_price_promise(states),
+                      "Fewer than two priced pages, so an advertised price could not be compared with a later one."
+                      if len(priced) < 2 else
+                      "No button or link made a single, checkable price promise to compare with the next page."),
         "DP-08": need(drip_checked, drip_reason),
         "DP-09": need(any_page, "No page was captured."),
         "DP-10": need(n >= 2, "Only one page was captured, so a repeated prompt could not be seen."),

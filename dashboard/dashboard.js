@@ -264,8 +264,12 @@ async function startAudit(payload, btn) {
 
   let job;
   try {
+    // One key per press: a retried request (a flaky network, a double
+    // submit) makes ONE audit, as the server's Idempotency-Key promises.
+    const idem = (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     job = await authFetch("/audits", {
-      method: "POST", headers: {"Content-Type": "application/json"},
+      method: "POST", headers: {"Content-Type": "application/json", "Idempotency-Key": idem},
       body: JSON.stringify(Object.assign({
         // Offline language detection always runs server-side; this flag only
         // ADDS an LLM pass on top of it. Off by default so an audit costs

@@ -125,6 +125,11 @@ def authenticate(candidate: Optional[str]) -> Optional[Caller]:
     row = lookup(candidate)
     if row is not None:
         return Caller(key=row.key_id, org=row.org, role=row.role)
+    # In the database but revoked, expired or wrong: refused. Falling back to
+    # API_KEYS let a key revoked during the migration keep working.
+    from .keys import is_known_key
+    if is_known_key(candidate):
+        return None
     return _legacy_caller(candidate)
 
 

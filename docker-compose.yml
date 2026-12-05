@@ -35,12 +35,27 @@
 # Leave ANTHROPIC_API_KEY empty to keep every audit offline.
 
 services:
+  # Makes a private key and self-signed certificate for this host's
+  # PostgreSQL on the first start, kept in the pgcerts volume. No network.
+  # Replace with a CA-issued certificate for anything beyond a private host.
+  pg-certs:
+    image: postgres:16
+    network_mode: none
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        if [ ! -s /certs/server.key ]; then
+          openssl req -new -x509 -days 825 -nodes -newkey rsa:2048 -subj "/CN=postgres" \
+            -keyout /certs/server.key -out /certs/server.crt
+        fi
+        chown postgres:postgres /certs/server.key /certs/server.crt
+        chmod 600 /certs/server.key
+    volumes:
+      - pgcerts:/certs
+
   postgres:
-    # Debian-based, NOT -alpine: the ssl settings below use Debian's
-    # self-signed "snakeoil" certificate, which the Alpine image does not
-    # ship -- on Alpine Postgres exits at boot with "could not load server
-    # certificate file". Replace it with a real certificate for anything
-    # beyond a private network.
+    # The TLS key and certificate come from pg-certs (generated per host).
     image: postgres:16
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-darkpattern_auditor}
@@ -48,6 +63,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - pgcerts:/certs:ro
+    depends_on:
+      pg-certs:
+        condition: service_completed_successfully
     # SECURITY: no `ports:` mapping. Postgres is reachable only over the
     # internal compose network by the api/worker services. Publishing
     # 5432 to the host exposes the database to anything that can reach
@@ -55,11 +74,14 @@ services:
     #   docker compose exec postgres psql -U $POSTGRES_USER
     expose: ["5432"]
     # Require TLS for all connections and scram-sha-256 (not md5) for auth.
+    # The certificate is this host's own (pg-certs below), NOT the image's
+    # Debian "snakeoil" pair: that key ships inside the public image, so
+    # anyone can extract it, and a future image rebuild may drop it.
     command: >
       postgres
       -c ssl=on
-      -c ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
-      -c ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
+      -c ssl_cert_file=/certs/server.crt
+      -c ssl_key_file=/certs/server.key
       -c password_encryption=scram-sha-256
     # The API and workers create tables at startup. "depends_on" alone only
     # waits for the container to START, not for Postgres to accept
@@ -195,4 +217,5 @@ networks:
 
 volumes:
   pgdata:
+  pgcerts:
   evidence:

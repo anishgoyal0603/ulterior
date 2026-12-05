@@ -474,8 +474,11 @@ def detect_language_patterns(trace: FunnelTrace, use_llm: bool = False) -> List[
                 # can be told apart.
                 logger.warning("Layer 3 LLM pass failed at step %s: %s", state.step_name, type(exc).__name__)
 
-        grounding = "\n".join(_norm(t) for t in [state.full_text]
-                               + [b.text for b in state.buttons] + choice_labels)
+        # The model saw the strings AFTER redaction ("No thanks [EMAIL_REDACTED],
+        # ..."), so it quotes those: ground against both forms, or every
+        # finding on a label that held personal data was thrown away.
+        sent = [b.text for b in state.buttons] + list(choice_labels)
+        grounding = "\n".join(_norm(t) for t in [state.full_text] + sent + [redact(t) for t in sent if t])
         seen = set()
         for candidate in candidates:
             quoted = (candidate.get("quoted_text") or "").strip()
@@ -490,7 +493,9 @@ def detect_language_patterns(trace: FunnelTrace, use_llm: bool = False) -> List[
             # answer naming any other code is outside what it was asked.
             if code not in ("DP-03", "DP-11"):
                 continue
-            identity = (code, _norm(quoted))
+            # Compared redacted: the model quotes "[EMAIL_REDACTED]" where the
+            # offline rules quote the page, and that is still one finding.
+            identity = (code, _norm(redact(quoted)))
             if identity in seen:
                 continue  # offline and LLM found the same thing -- report once
             seen.add(identity)

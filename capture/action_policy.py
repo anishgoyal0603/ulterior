@@ -77,10 +77,21 @@ _COMMIT_PATH = re.compile(
     r"bookings?|orders?|reservations?)(?:/|$)"
     r"|(?:^|/)checkout/(?:complete|confirm|submit|pay|place|process|finali[sz]e)(?:/|$)",
     re.IGNORECASE)
+# 4000, not 200, characters: a real checkout mutation declares its typed
+# variables first ("mutation PlaceOrder($checkoutId: ID!, $billingAddress:
+# AddressInput!, ...)"), which ran past 200. And a persisted query carries no
+# "mutation" at all -- only its operationName.
+_COMMIT_OPERATION = (r"(?:(?:place|submit|confirm|complete|create)(?:Order|Booking|Payment|Purchase|Checkout|"
+                     r"Subscription|Reservation)|pay|subscribe|purchase|bookNow|checkoutComplete)")
 _GRAPHQL_COMMIT = re.compile(
-    r"mutation[\s\S]{0,200}?\b(?:place|submit|confirm|complete|create)(?:Order|Booking|Payment|Purchase|Checkout|"
-    r"Subscription|Reservation)\w*|\bmutation[\s\S]{0,200}?\b(?:pay|subscribe|purchase|bookNow|checkoutComplete)\w*",
+    r"mutation[\s\S]{0,4000}?\b" + _COMMIT_OPERATION + r"\w*"
+    r"|[\"']operationName[\"']\s*:\s*[\"']" + _COMMIT_OPERATION + r"\w*[\"']",
     re.IGNORECASE)
+# What a GraphQL request body looks like, wherever it is sent (/api/gql,
+# /api/v1/query, /storefront/api ...): the URL need not say "graphql".
+_GRAPHQL_BODY = re.compile(r"^\s*(?:mutation\b|query\b|[{\[][\s\S]*?(?:mutation\b|[\"'](?:query|operationName)[\"']\s*:))",
+                           re.IGNORECASE)
+_BODY_SCAN = 256 * 1024
 _CART_PATH = re.compile(r"(?:add[-_]?to[-_]?(?:cart|bag|basket)|(?:cart|bag|basket)/(?:add|update|change)|"
                         r"addtocart|add_to_cart|wishlist)", re.IGNORECASE)
 _CART_PAGE = re.compile(r"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:cart|basket|bag|checkout|checkouts)(?:/[A-Za-z0-9_-]*)?/?$",
@@ -108,8 +119,9 @@ def carries_card_data(body: Optional[str]) -> bool:
     if not body:
         return False
     # unquote_plus: an HTML form sends "4111 1111 1111 1111" as
-    # "4111+1111+1111+1111", which unquote() left as it was.
-    text = unquote_plus(body[:20000])
+    # "4111+1111+1111+1111", which unquote() left as it was. The first
+    # 256 KB: a large JSON checkout payload put the card past 20,000 bytes.
+    text = unquote_plus(body[:_BODY_SCAN])
     if _CARD_FIELD.search(text):
         return True
     for m in _DIGIT_RUN.finditer(text):
@@ -159,7 +171,8 @@ def decide(policy: str, method: str, url: str, resource_type: str = "", body: Op
         # cart actions because the query string said so.
         if _COMMIT_PATH.search(path):
             return "order/payment/booking commit"
-        if body and "graphql" in (path + host).lower() and _GRAPHQL_COMMIT.search(body[:20000]):
+        if body and ("graphql" in (path + host).lower() or _GRAPHQL_BODY.match(body[:_BODY_SCAN])) \
+                and _GRAPHQL_COMMIT.search(body[:_BODY_SCAN]):
             return "order/payment/booking commit (GraphQL)"
         if _CART_PATH.search(path):
             return None

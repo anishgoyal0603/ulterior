@@ -70,7 +70,7 @@ def usage_summary(db, org, days: int) -> dict:
     entries = []
     live = set()
     for job_id, o, status, cost_json in q.all():
-        live.add(job_id)
+        live.add((job_id, o))
         entries.append((o, status, cost_json))
     # Deleted audits still count: their status and cost were copied to the
     # usage ledger when they were deleted (deleting used to erase /usage).
@@ -79,7 +79,10 @@ def usage_summary(db, org, days: int) -> dict:
     if org is not None:
         lq = lq.filter(UsageRecord.org == org)
     for job_id, o, status, cost_json in lq.all():
-        if job_id not in live:
+        # A ledger row stands for a deleted audit when it has its status
+        # copied (set at deletion). The live audit with the same id -- an id
+        # reused on an older SQLite file -- is a different audit.
+        if status is not None or (job_id, o) not in live:
             entries.append((o, status or "deleted", cost_json))
     per = {}
     for o, status, cost_json in entries:

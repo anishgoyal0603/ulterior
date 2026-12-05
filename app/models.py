@@ -174,6 +174,7 @@ class DeletionRecord(Base):
     why, when, by which key, and what was removed and verified gone. Holds no
     audited content -- that is what was deleted."""
     __tablename__ = "deletion_records"
+    __table_args__ = {"sqlite_autoincrement": True}     # a proof's id is never reused
 
     id = Column(Integer, primary_key=True)
     job_id = Column(Integer, index=True)
