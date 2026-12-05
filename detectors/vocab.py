@@ -84,6 +84,16 @@ PAID_ADDON_RE = re.compile(
     r"cover(age)?|assurance|guarantee|extended|meal|add[\s-]?on|fast\s*forward|premium)\b"
     r"|बीमा|दान|सहयोग\s*राशि|सुरक्षा\s*कवच", re.IGNORECASE)
 
+# A ROW in an order breakdown that is a paid extra rather than a second
+# product. Narrower than PAID_ADDON_RE on purpose: "Premium Phone Case",
+# "Silicone Back Cover", "Express Charger" and "Meal Kit" are products, and
+# treating them as charges kept a two-product basket from being recognised as
+# two products. Only words that name an add-on on a bill are here.
+CHARGE_ADDON_ROW_RE = re.compile(
+    r"\b((?:order|trip|travel|device|damage|screen|purchase|shipping|delivery|parcel)\s+protection|protection\s+plan|"
+    r"extended\s+warranty|warranty|insurance|gift\s*wrap(?:ping)?|donation|charity|tip|round\s+up|add[\s-]?on|"
+    r"seat\s+selection)\b|बीमा|दान", re.IGNORECASE)
+
 # A radio option that says "no" to the extra ("No insurance", "I'll skip").
 # A radio group is a REQUIRED choice: one of shipping / payment / size has to
 # be selected, so a default there is not basket sneaking. It only is when the
@@ -132,12 +142,24 @@ def strip_non_charge_amounts(label: str) -> str:
     return NON_CHARGE_AMOUNT_RE.sub(" ", WORTH_RE.sub(" ", label or ""))
 
 
+_AMOUNT_RE = re.compile(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*([\d,]+(?:\.\d+)?)"
+                        r"|([\d,]+(?:\.\d+)?)\s*(?:/-|\b(?:usd|inr|eur|gbp)\b)", re.IGNORECASE)
+# A deduction, as core.js parseAmounts reads one: a minus touching the
+# currency ("-₹50", "−₹50"), or a spaced minus that starts the text or
+# follows "(" ("- ₹130", "(- ₹50)"). Never a spaced minus after a word:
+# "Fee - ₹49" is still a ₹49 charge.
+_NEGATIVE_BEFORE = re.compile(r"[-\u2212]$|(?:^|\()\s*[-\u2212]\s+$")
+
+
 def positive_amounts(text: str) -> list:
     """Positive money amounts, prefix ("₹49", "Rs. 49") or suffix ("49/-",
-    "10 USD") form."""
+    "10 USD") form. A deduction ("-₹50", "(- ₹50)") is not one."""
     out = []
-    for a, b in re.findall(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*([\d,]+(?:\.\d+)?)"
-                           r"|([\d,]+(?:\.\d+)?)\s*(?:/-|\b(?:usd|inr|eur|gbp)\b)", text or "", re.IGNORECASE):
+    text = text or ""
+    for m in _AMOUNT_RE.finditer(text):
+        a, b = m.group(1), m.group(2)
+        if m.group(1) is not None and _NEGATIVE_BEFORE.search(text[:m.start()]):
+            continue
         try:
             v = float((a or b).replace(",", "") or 0)
         except ValueError:
@@ -164,6 +186,26 @@ NON_CHARGE_ACK_RE = re.compile(
     # GST details, the address book, a free-text gift note.
     r"gstin|gst\s+(?:details|number|no\.?)|address\s+book|saved\s+address(?:es)?|gift\s+(?:message|note|card\s+message))\b",
     re.IGNORECASE)
+
+# Buying words. A document or policy box that also says one of these ("Add
+# travel insurance and email me the certificate") is still a purchase.
+PURCHASE_VERB_RE = re.compile(r"\b(add|adding|buy|purchase|donate|contribute)\b", re.IGNORECASE)
+
+
+# A document sent to you, or a policy you accept (kept in step with
+# DOCUMENT_BOX_RE in core.js).
+DOCUMENT_BOX_RE = re.compile(
+    r"\b(e-?mail\s+me|send\s+me|receipt|certificate|invoice|polic(?:y|ies)|privacy|data\s+protection)\b",
+    re.IGNORECASE)
+
+
+def is_document_or_policy_box(label: str) -> bool:
+    """An unpriced box about a document or a policy, not a purchase: "Email
+    me my travel insurance certificate", "Send me my extended warranty
+    receipt", "I accept the Travel Insurance Policy". Not when it also buys
+    something ("Add travel insurance and email me the policy")."""
+    return bool(DOCUMENT_BOX_RE.search(label or "")) and not PURCHASE_VERB_RE.search(label or "")
+
 
 # With no price on the label, only these are unambiguously a paid extra.
 # "Protect", "warranty", "cover", "premium", "priority" alone are too broad.

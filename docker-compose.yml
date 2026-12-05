@@ -8,8 +8,23 @@
 #
 # Evidence (screenshots) lives on the shared `evidence` volume, so it
 # survives restarts and redeploys and the API can verify its fingerprints.
-
-version: "3.9"
+#
+# NETWORK ISOLATION (2.17, WS1). Three networks:
+#   backend  -- internal: true. Docker gives it NO route to the internet.
+#               postgres, api, worker and egress are on it.
+#   outbound -- the egress service's way out. Only egress is on it.
+#   frontend -- the api's published port.
+# The worker runs the browsers and is on `backend` ONLY, so the kernel has
+# nowhere to send a packet that does not go to the egress proxy (or the
+# database). Whatever a hostile page makes Chromium do -- a raw socket, a
+# WebRTC/STUN packet, a QUIC/UDP request, a forgotten setting -- has no route.
+# The egress proxy checks the address of every connection it makes
+# (private/metadata/rebinding defences). Verify a deployment with:
+#   docker compose exec worker python -m scripts.verify_isolation
+#
+# Keys (2.17, WS2): the API keys live in the database, hashed. Create the
+# first one after the first start:
+#   docker compose exec api python -m scripts.manage_keys create --org team --role superadmin --label operator
 
 services:
   postgres:
@@ -46,6 +61,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+    networks: [backend]
 
   api:
     build:
@@ -62,10 +78,14 @@ services:
       RUN_AUDIT_WORKERS: "false"
       EVIDENCE_DIR: /data/evidence
       MAX_ACTIVE_AUDITS_PER_ORG: ${MAX_ACTIVE_AUDITS_PER_ORG:-3}
-      API_KEYS: ${API_KEYS:?API_KEYS must be set in .env — the app refuses to run unauthenticated}
-      # Required in production (the app refuses to start without it): the
-      # key(s) allowed to delete and to see every organisation.
-      ADMIN_API_KEYS: ${ADMIN_API_KEYS:?ADMIN_API_KEYS must be set in .env}
+      # Mixed into every stored key hash. Keys themselves live in the
+      # database (scripts/manage_keys.py); API_KEYS is only for migrating.
+      KEY_PEPPER: ${KEY_PEPPER:?KEY_PEPPER must be set in .env (python -c "import secrets; print(secrets.token_urlsafe(48))")}
+      API_KEYS: ${API_KEYS:-}
+      ADMIN_API_KEYS: ${ADMIN_API_KEYS:-}
+      ALLOW_LEGACY_ENV_KEYS: ${ALLOW_LEGACY_ENV_KEYS:-false}
+      LOG_FORMAT: json
+      EGRESS_PUBLIC_IP: ${EGRESS_PUBLIC_IP:-}
       # The public https address of this deployment; the public demo walks
       # the practice storefront there.
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?PUBLIC_BASE_URL must be set in .env}
@@ -83,6 +103,7 @@ services:
     ports: ["127.0.0.1:8000:8000"]
     volumes:
       - evidence:/data/evidence
+    networks: [backend, frontend]
 
   worker:
     build:
@@ -104,21 +125,57 @@ services:
       DEBUG: "false"
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set in .env}
       CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:?CORS_ALLOW_ORIGINS must be set in .env}
-      API_KEYS: ${API_KEYS:?API_KEYS must be set in .env}
-      ADMIN_API_KEYS: ${ADMIN_API_KEYS:?ADMIN_API_KEYS must be set in .env}
+      KEY_PEPPER: ${KEY_PEPPER:?KEY_PEPPER must be set in .env}
+      API_KEYS: ${API_KEYS:-}
+      ADMIN_API_KEYS: ${ADMIN_API_KEYS:-}
+      ALLOW_LEGACY_ENV_KEYS: ${ALLOW_LEGACY_ENV_KEYS:-false}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?PUBLIC_BASE_URL must be set in .env}
       EVIDENCE_DIR: /data/evidence
       AUDIT_WORKERS: ${AUDIT_WORKERS:-2}
+      LOG_FORMAT: json
+      # The ONLY way out for the browsers: the egress service below.
+      EGRESS_PROXY_URL: http://egress:8899
+      EGRESS_PROXY_URL_TRUSTED: http://egress:8898
+      ACTION_POLICY: read_only
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    # The worker runs a browser on untrusted sites: give it nothing extra,
+    # and no network of its own -- `backend` is internal (no internet).
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    volumes:
+      - evidence:/data/evidence
+    networks: [backend]
     depends_on:
       postgres:
         condition: service_healthy
-    # The worker runs a browser on untrusted sites: give it nothing extra.
-    # Network isolation through an egress proxy is the next step (see
-    # docs/operations.md); application-level guards are already in place.
+      egress:
+        condition: service_started
+
+  egress:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: python -m capture.egress_proxy --host 0.0.0.0 --port 8899 --trusted-port 8898
+    healthcheck:
+      disable: true
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?PUBLIC_BASE_URL must be set in .env}
+      LOG_FORMAT: json
     security_opt: ["no-new-privileges:true"]
-    volumes:
-      - evidence:/data/evidence
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp"]
+    # Reachable by the worker on `backend`; leaves through `outbound`.
+    # No `ports:` -- never published to the host.
+    expose: ["8898", "8899"]
+    networks: [backend, outbound]
+
+networks:
+  backend:
+    internal: true
+  outbound: {}
+  frontend: {}
 
 volumes:
   pgdata:

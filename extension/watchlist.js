@@ -104,12 +104,20 @@
     const s = ((await ext.storage.local.get("settings")).settings) || {};
     if (gen !== renderGeneration) return;
     $("check-now").hidden = !s.community;
+    communityEnabled = !!s.community;
     if (s.community) loadDrops();
+    else {
+      // Community turned off: its drops are not shown, and the next turn-on
+      // fetches them again at once.
+      $("drops-box").hidden = true;
+      $("drops").replaceChildren();
+      dropsAt = 0;
+    }
   }
 
   // One request at a time, and not again within a minute: every storage
   // event re-renders, and each render used to ask the server for drops.
-  let dropsInFlight = null, dropsAt = 0;
+  let dropsInFlight = null, dropsAt = 0, communityEnabled = false;
   function loadDrops() {
     if (dropsInFlight || Date.now() - dropsAt < 60000) return dropsInFlight;
     dropsInFlight = fetchDrops().finally(() => { dropsInFlight = null; dropsAt = Date.now(); });
@@ -118,7 +126,8 @@
 
   async function fetchDrops() {
     const r = await ext.runtime.sendMessage({ type: "COMMUNITY_DROPS" });
-    const list = (r && r.ok && r.drops) || [];
+    // Turned off while the request was out: show nothing.
+    const list = (communityEnabled && r && r.ok && r.drops) || [];
     $("drops-box").hidden = !list.length;
     const ul = $("drops");
     ul.replaceChildren();
@@ -131,14 +140,15 @@
   $("check-now").addEventListener("click", async () => {
     $("check-status").textContent = "Checking…";
     const r = await ext.runtime.sendMessage({ type: "RUN_WATCH_CHECK" });
-    $("check-status").textContent = r && r.checked !== undefined
+    // { checked: 0, error } is a failure, not "Checked 0 products".
+    $("check-status").textContent = r && !r.error && r.checked !== undefined
       ? `Checked ${r.checked} product${r.checked === 1 ? "" : "s"}${r.alerts ? `, ${r.alerts} alert${r.alerts === 1 ? "" : "s"}` : ""}.`
       : "Could not reach community prices.";
     render();
   });
 
   ext.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && Object.keys(changes).some((k) => k.startsWith("watch") || k === "alerts_log")) render();
+    if (area === "local" && Object.keys(changes).some((k) => k.startsWith("watch") || k === "alerts_log" || k === "settings")) render();
   });
   render();
 })();

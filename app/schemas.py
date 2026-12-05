@@ -119,6 +119,8 @@ class AuditJobOut(BaseModel):
     review: Optional[dict] = None
     # 2.4: how many times a worker has started this job (retries after a crash).
     attempts: int = 0
+    # 2.17: what the audit cost to run (browser time, pages, storage, LLM tokens).
+    cost: Optional[dict] = None
     violations: List[ViolationOut] = []
 
     # model_config, not `class Config` -- the class-based form is the
@@ -231,3 +233,17 @@ class ReviewIn(BaseModel):
         if any(ch in v for ch in "<>"):
             raise ValueError("plain text only")
         return v
+
+
+class KeyCreate(BaseModel):
+    """POST /keys. The organisation defaults to the caller's own."""
+    model_config = ConfigDict(extra="forbid")
+    org: Optional[str] = Field(default=None, max_length=40)
+    role: Literal["member", "org_admin", "superadmin"] = "member"
+    label: Optional[str] = Field(default=None, max_length=120)
+    expires_days: Optional[int] = Field(default=None, ge=1, le=3650)
+
+
+class DomainCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    domain: str = Field(min_length=3, max_length=253)

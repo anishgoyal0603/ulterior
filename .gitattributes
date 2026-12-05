@@ -14,6 +14,19 @@
 # Everything else: normalise in the repo, let git decide on checkout.
 * text=auto
 
+# Source and web files: LF on every platform. A Windows checkout used to get
+# CRLF, which the server then served byte-for-byte, and a test matching the
+# privacy page's text failed only on Windows (2.17).
+*.py text eol=lf
+*.html text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.csv text eol=lf
+Dockerfile text eol=lf
+
 # Never touch binaries.
 *.png binary
 *.jpg binary

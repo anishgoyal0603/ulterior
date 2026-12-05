@@ -21,7 +21,7 @@ import shutil
 from datetime import datetime, timedelta, timezone
 
 from .db import SessionLocal
-from .models import AuditJob, ExtensionReport, PriceObservation
+from .models import AuditJob, DeletionRecord, ExtensionReport, PriceObservation, ViolationRecord
 from . import config
 
 logger = logging.getLogger(__name__)
@@ -44,14 +44,80 @@ def remove_evidence(evidence) -> None:
     rows in place with their screenshots gone, and Verify evidence reported
     "Incomplete" for ever."""
     paths, folder = evidence
+    removed = 0
     for path in paths:
         try:
             if os.path.isfile(path):
                 os.remove(path)
+                removed += 1
         except OSError:
             pass
+    if folder and os.path.isdir(folder):
+        removed += sum(len(files) for _, _, files in os.walk(folder))
     shutil.rmtree(folder, ignore_errors=True)
     _remove_attempt_folders_of(folder)
+    return removed
+
+
+# ------------------------------------------------------- verified deletion
+#
+# 2.17 (RET1). Every deletion -- by the API, an organisation purge, the
+# operator's global purge or the retention sweep -- goes through
+# delete_jobs(), which removes the rows, then the files, then CHECKS that
+# nothing of the audit is left (its row, its findings, its folder, attempt
+# folders, every screenshot path a finding named) and writes a
+# DeletionRecord saying so. The record holds no audited content.
+
+def delete_jobs(db, jobs, reason: str, deleted_by: str = "system") -> dict:
+    """Delete these audits completely and record the proof. Commits."""
+    plan = []
+    for job in jobs:
+        plan.append((job.id, job.org, len(job.violations), evidence_of(job)))
+        db.delete(job)          # cascade removes the findings
+    db.commit()
+    return _finish_deletions(plan, reason, deleted_by)
+
+
+def _finish_deletions(plan, reason: str, deleted_by: str) -> dict:
+    files = verified = 0
+    records = []
+    for job_id, org, n_violations, evidence in plan:
+        removed = remove_evidence(evidence)
+        ok, leftovers = verify_deleted(job_id, evidence)
+        files += removed
+        verified += int(ok)
+        records.append(DeletionRecord(job_id=job_id, org=org, reason=reason, deleted_by=deleted_by,
+                                      rows_removed=1 + n_violations, files_removed=removed,
+                                      verified=int(ok), detail="; ".join(leftovers)[:2000] or None))
+        if not ok:
+            logger.error("Deletion of audit %s is incomplete: %s", job_id, leftovers)
+    if records:
+        with SessionLocal() as log_db:
+            log_db.add_all(records)
+            log_db.commit()
+    return {"jobs_deleted": len(plan), "violations_deleted": sum(p[2] for p in plan),
+            "files_removed": files, "verified": verified}
+
+
+def verify_deleted(job_id: int, evidence) -> tuple:
+    """(True, []) when nothing of this audit remains; else what does."""
+    import glob
+    leftovers = []
+    with SessionLocal() as db:
+        if db.get(AuditJob, job_id) is not None:
+            leftovers.append("audit row")
+        n = db.query(ViolationRecord).filter(ViolationRecord.job_id == job_id).count()
+        if n:
+            leftovers.append(f"{n} finding row(s)")
+    paths, folder = evidence
+    if folder and os.path.exists(folder):
+        leftovers.append("evidence folder")
+    if folder and glob.glob(glob.escape(str(folder).rstrip("/\\")) + ".a*.tmp"):
+        leftovers.append("attempt folder")
+    left_files = [p for p in paths if p and os.path.exists(p)]
+    if left_files:
+        leftovers.append(f"{len(left_files)} screenshot file(s)")
+    return (not leftovers), leftovers
 
 
 def _remove_attempt_folders_of(folder) -> None:
@@ -107,7 +173,7 @@ def purge_expired() -> int:
                                AuditJob.status.notin_(("pending", "running")))
                        .all())
             for job in expired:
-                doomed.append(evidence_of(job))
+                doomed.append((job.id, job.org, len(job.violations), evidence_of(job)))
                 db.delete(job)   # cascade removes violations
                 removed += 1
             # SessionLocal has autoflush off: without this the count below
@@ -126,7 +192,7 @@ def purge_expired() -> int:
                 for job in (db.query(AuditJob)
                             .filter(demo, AuditJob.status.notin_(("pending", "running")))
                             .order_by(AuditJob.created_at.asc()).limit(extra_demo).all()):
-                    doomed.append(evidence_of(job))
+                    doomed.append((job.id, job.org, len(job.violations), evidence_of(job)))
                     db.delete(job)
                     removed += 1
                 db.flush()
@@ -145,7 +211,7 @@ def purge_expired() -> int:
                     .all()
                 )
                 for job in oldest:
-                    doomed.append(evidence_of(job))
+                    doomed.append((job.id, job.org, len(job.violations), evidence_of(job)))
                     db.delete(job)
                     removed += 1
 
@@ -186,10 +252,58 @@ def purge_expired() -> int:
         raise
     finally:
         db.close()
-    for evidence in doomed:
-        remove_evidence(evidence)
+    if doomed:
+        _finish_deletions(doomed, "retention", "system")
     _remove_abandoned_attempt_folders()
+    try:
+        reconcile_storage()
+    except Exception:
+        logger.exception("Storage reconciliation failed")
     return removed
+
+
+def reconcile_storage() -> dict:
+    """Remove what belongs to no audit (2.17, RET1): evidence folders whose
+    audit row is gone (a delete that crashed between the database and the
+    disk, a restore of an older database) and finding rows whose audit is
+    gone. Each removal is recorded like any other deletion."""
+    from capture.funnel_walker import DEFAULT_EVIDENCE_DIR
+    import re as _re
+    orphans = []
+    with SessionLocal() as db:
+        try:
+            names = os.listdir(DEFAULT_EVIDENCE_DIR)
+        except OSError:
+            names = []
+        for name in names:
+            m = _re.fullmatch(r"job_(\d+)", name)
+            if m and db.get(AuditJob, int(m.group(1))) is None:
+                orphans.append((int(m.group(1)), None, 0, ([], os.path.join(DEFAULT_EVIDENCE_DIR, name))))
+        stray = (db.query(ViolationRecord)
+                 .filter(~ViolationRecord.job_id.in_(db.query(AuditJob.id))).count())
+        if stray:
+            (db.query(ViolationRecord).filter(~ViolationRecord.job_id.in_(db.query(AuditJob.id)))
+             .delete(synchronize_session=False))
+            db.commit()
+    result = _finish_deletions(orphans, "orphan_cleanup", "system") if orphans else {"jobs_deleted": 0}
+    return {"orphan_folders": len(orphans), "orphan_findings": stray, **result}
+
+
+def deletion_report(days: int = 30) -> dict:
+    """Re-check every deletion of the last `days`: is anything of those
+    audits back (a restore, a crashed promote)? Used by
+    scripts/verify_deletions.py and safe to run any time."""
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    rows = []
+    with SessionLocal() as db:
+        recs = (db.query(DeletionRecord).filter(DeletionRecord.deleted_at >= since)
+                .order_by(DeletionRecord.deleted_at.desc()).all())
+        for r in recs:
+            ok, leftovers = verify_deleted(r.job_id, ([], job_evidence_dir(r.job_id)))
+            rows.append({"job_id": r.job_id, "org": r.org, "reason": r.reason, "deleted_at": str(r.deleted_at),
+                         "verified_then": bool(r.verified), "still_gone": ok, "leftovers": leftovers})
+    return {"days": days, "deletions": len(rows), "all_still_gone": all(x["still_gone"] for x in rows),
+            "problems": [x for x in rows if not x["still_gone"] or not x["verified_then"]]}
 
 
 def _remove_abandoned_attempt_folders(max_age_seconds: int = 24 * 3600) -> None:

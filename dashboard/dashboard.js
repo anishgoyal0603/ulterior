@@ -113,6 +113,10 @@ function askForKey() {
 }
 
 async function authFetch(path, options) {
+  // The workspace this request was made for. A 401 that comes back after
+  // the person pressed Connect with a new key belongs to the OLD key: it
+  // must not mark the new, accepted key "not accepted".
+  const gen = workspaceGeneration;
   const opts = Object.assign({}, options);
   opts.headers = Object.assign({}, opts.headers || {});
   const key = apiKey();
@@ -137,7 +141,7 @@ async function authFetch(path, options) {
   }
   if (r.status === 401 || r.status === 403) {
     // Record which kind of locked this is, so every panel agrees.
-    setAuthState(key ? "bad" : "locked");
+    if (gen === workspaceGeneration) setAuthState(key ? "bad" : "locked");
     throw new AuthError(key ? "That API key was not accepted."
                             : "This dashboard needs an API key \u2014 enter it above.");
   }
@@ -1087,7 +1091,8 @@ async function boot() {
   // allSettled, not all — one failing panel must never blank the others,
   // which is exactly what the old Chart.js dependency did when its CDN was
   // unreachable. Any real failure is still surfaced, once, in a banner.
-  await loadCoverage().catch(showConnectionError);
+  // ...but only for the workspace still on screen.
+  await loadCoverage().catch((e) => { if (gen === workspaceGeneration) showConnectionError(e); });
   const results = await Promise.allSettled([loadAdapters(), loadDashboard(), loadReports()]);
   // A locked dashboard is shown by the key card and the gate, not by an
   // error banner: nothing is broken, it is waiting for a key.
@@ -1114,7 +1119,11 @@ function connect() {
   const btn = document.getElementById("reload");
   btn.disabled = true;
   document.getElementById("key-state").textContent = "Checking\u2026";
-  boot().catch(showConnectionError).finally(() => { btn.disabled = false; });
+  // Only the latest Connect re-enables the button and reports an error: an
+  // earlier press finishing late must not do either for the newer one.
+  const gen = workspaceGeneration;
+  boot().catch((e) => { if (gen === workspaceGeneration) showConnectionError(e); })
+    .finally(() => { if (gen === workspaceGeneration) btn.disabled = false; });
 }
 document.getElementById("reload").addEventListener("click", connect);
 document.getElementById("api-key").addEventListener("keydown", (e) => {

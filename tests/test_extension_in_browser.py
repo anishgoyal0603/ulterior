@@ -580,6 +580,35 @@ def test_struck_label_prices_value_notes_preferences_and_tax_notes(ctx, fresh, s
     assert "DP-02" not in codes(r) and "DP-08" not in codes(r), r["findings"]
 
 
+def test_document_boxes_paytm_offers_numeric_conditions_and_named_tax_notes(ctx, fresh, site):
+    """Fourteenth review: "Email me my travel insurance certificate" and "I
+    accept the Travel Insurance Policy" buy nothing; "You pay ₹430 via Paytm"
+    is an offer, not the total; "<s>₹499</s> FREE above <b>₹49</b>" is a free
+    delivery row (₹49 is a condition, not inside "₹499"); and "₹457 incl. GST
+    ₹70" is a ₹457 total."""
+    fresh.goto(f"{site}/shop/r14-product.html")
+    results_for(ctx, "r14-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/r14-checkout.html")
+    r = results_for(ctx, "r14-checkout.html", want=lambda r: r.get("total"))
+    assert r["total"]["value"] == "₹457", r.get("total")
+    assert "DP-02" not in codes(r) and "DP-08" not in codes(r), r["findings"]
+    assert not any(f["value"] == "₹49" for f in r.get("fees", [])), r.get("fees")
+
+
+def test_an_unpriced_auto_renewing_plan_box_is_a_repeating_charge(ctx, fresh, site):
+    """Fourteenth review: "I agree to auto-renew my Pro membership monthly"
+    was dropped as a preference ("agree"), and "Auto-renew my subscription
+    every month" was not reported at all. Both are DP-12; the newsletter box
+    is nothing."""
+    fresh.goto(f"{site}/subs/r14-autorenew.html")
+    r = results_for(ctx, "subs/r14-autorenew.html", want=lambda r: codes(r).count("DP-12") >= 2)
+    dp12 = [f for f in r["findings"] if f["code"] == "DP-12"]
+    assert len(dp12) == 2, r["findings"]
+    assert not any("newsletter" in f["detail"] for f in dp12)
+    assert "DP-02" not in codes(r), r["findings"]
+
+
 def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):
     fresh.goto(f"{site}/shop/multi-product.html")
     results_for(ctx, "multi-product.html", want=lambda r: r.get("page") == "product")

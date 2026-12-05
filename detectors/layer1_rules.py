@@ -11,7 +11,7 @@ import re
 from types import SimpleNamespace
 
 from .taxonomy import BY_CODE, PROVABLE, CORROBORATED, INDICATIVE, clamp_confidence
-from .vocab import (BENEFIT_RE, DECLINE_CHOICE_RE, EMI_RE, NON_CHARGE_ACK_RE, PAID_ADDON_RE, UNPRICED_ADDON_RE,
+from .vocab import (BENEFIT_RE, CHARGE_ADDON_ROW_RE, is_document_or_policy_box, DECLINE_CHOICE_RE, EMI_RE, NON_CHARGE_ACK_RE, PAID_ADDON_RE, UNPRICED_ADDON_RE,
                     charges_something, is_recurring_label, positive_amounts, strip_non_charge_amounts)
 from capture.funnel_walker import FunnelTrace
 from capture.state_extractor import _MONEY_RE, PageState, format_money, money_symbol, parse_money
@@ -124,8 +124,14 @@ _NOT_A_TOTAL = re.compile(
 # A FEE row: a fee noun ("Delivery fee", "Platform charge", "Convenience
 # fee") or a row that is only a fee word ("Delivery", "GST"). Bare nouns
 # inside a product name ("Packing Cubes", "Service Kit") are not fees.
+# A line that is only an amount -- or an amount with a tax note after it:
+# "₹457 incl. GST", "₹457 inclusive of all taxes", "₹457 including GST ₹70".
+# A struck original may come first: "₹899 ₹457 incl. taxes" (the last of the
+# run is read, as on the label's own line).
 _STANDALONE_AMOUNT = re.compile(
-    r"^\s*(?:[₹$€£]|rs\.?|inr)?\s*[\d,]+(?:\.\d{1,2})?\s*(?:/-)?\s*(?:\([^)]*\))?\s*$", re.IGNORECASE)
+    r"^\s*(?:[₹$€£]|rs\.?|inr)?\s*[\d,]+(?:\.\d{1,2})?\s*(?:/-)?"
+    r"(?:\s+(?:[₹$€£]|rs\.?|inr)\s*[\d,]+(?:\.\d{1,2})?\s*(?:/-)?)*\s*(?:\([^)]*\))?\s*"
+    r"(?:(?:incl\.?|inclusive(?:\s+of)?|including)(?![a-z])[^\n]{0,40})?$", re.IGNORECASE)
 # Payment-method headings and buttons that contain "to pay" / "pay".
 _PAY_HEADING = re.compile(r"\b(how|ways?|choose|select|proceed|continue|options?|method)\b[^\n]{0,20}\bto\s+pay\b"
                           r"|\bproceed\s+to\b", re.IGNORECASE)
@@ -188,7 +194,9 @@ _QTY_RES = (
     # The number must end the phrase (end of line or a separator), as in the
     # extension's QTY_TEXT_RE, and what comes before the "x" must not be a
     # measure: "70g x 12 Pack", "250ml x 6", "20cm x 15", "AA x 4 batteries".
-    re.compile(r"(?:^|(?<=[\s(]))(?<![\d.]\s)(?<!\d)(?<!\d[a-z]\s)(?<!\d[a-z]{2}\s)(?<!\b[A-Z]{2}\s)"
+    # ...also with a space or capitals in the unit ("1 kg x 2", "250ML x 6").
+    re.compile(r"(?:^|(?<=[\s(]))(?<![\d.]\s)(?<!\d)(?<!\d[a-zA-Z]\s)(?<!\d[a-zA-Z]{2}\s)(?<!\b[A-Z]{2}\s)"
+               r"(?<!\d\s[a-zA-Z]\s)(?<!\d\s[a-zA-Z]{2}\s)(?<!\d[a-zA-Z]{3}\s)(?<!\d\s[a-zA-Z]{3}\s)"
                r"[x×]\s*(\d{1,2})(?![\d.])(?=\s*(?:[)·,|]|$))", re.MULTILINE),
 )
 # Words that make the number a limit, an offer or a capacity, not this
@@ -326,7 +334,10 @@ def _stated_total(state: "PageState") -> Optional[float]:
             # must be ONLY an amount: "Choose how to pay" over "Wallet balance
             # ₹50" is a heading over another row, and reading it replaced the
             # real ₹457 total.
-            amount = parse_money(lines[i + 1])
+            # Its first run of amounts: "₹457 incl. GST ₹70" is ₹457.
+            nxt_money = _MONEY_RE.search(lines[i + 1])
+            amount = (_final_amount_after(lines[i + 1], nxt_money) if nxt_money
+                      else parse_money(lines[i + 1]))
         if amount is None:
             continue
         if amount == 0:
@@ -392,9 +403,19 @@ def _named_as_a_charge(name: str, text: str) -> bool:
     stem = re.sub(r"\s+(?:fees?|charges?|surcharges?)$", "", lowered)
     variants = []
     if stem and stem != lowered:
-        variants.append(stem)
         variants += [stem + " fee", stem + " fees", stem + " charge", stem + " charges"]
+        # The bare stem ("Delivery ₹49") only for a stem that is itself a
+        # kind of charge. "Other ₹20", "Payment ₹20", "Booking ₹20" and
+        # "Service ₹20" on a product page are not "Other Charges",
+        # "Payment Fee", "Booking Fee" or "Service Charge".
+        if _SPECIFIC_FEE_STEM.match(stem):
+            variants.append(stem)
     return any(v != lowered and _named_as_a_charge_exactly(v, text) for v in variants)
+
+
+_SPECIFIC_FEE_STEM = re.compile(
+    r"^(?:delivery|shipping|handling|convenience|platform|packaging|packing|cod|processing|surge|rain|"
+    r"marketplace|small\s+cart)$", re.IGNORECASE)
 
 
 def _named_as_a_charge_exactly(name: str, text: str) -> bool:
@@ -425,7 +446,9 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
             continue
         if re.match(r"\s+(by|in|on|within|date|time|address|available|options?|details|status|tracking)\b", after):
             continue
-        if re.match(r"(\s+(fees?|charges?))?\s*(?:is|are)?\s*[:\-–]?\s*(free|nil|waived|included|inclusive|"
+        # "Delivery — Free", "Delivery (Free)", "Delivery: ₹0" all say the
+        # charge is nothing.
+        if re.match(r"(\s+(fees?|charges?))?\s*(?:is|are)?[\s:\-–—(]*(free|nil|waived|included|inclusive|"
                     r"(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,]))", after):
             continue
         # A name that is itself a charge ("Convenience fee", "GST") is
@@ -560,9 +583,13 @@ def detect_drip_pricing(trace: FunnelTrace) -> List[Violation]:
         # holds DP-08 back the same way when it counts several items.)
         # A paid extra ("Order Protection Insurance ₹49", "Gift wrap") is a
         # charge, not a second product: it stays undisclosed if it was hidden.
+        # Only the narrow add-on words: PAID_ADDON_RE's "premium", "cover",
+        # "express" and "meal" made "Premium Phone Case" and "Silicone Back
+        # Cover" charges, so a two-product basket was read as one product and
+        # the second product was reported as a concealed charge.
         def _is_charge_row(li):
             name = li.get("name") or ""
-            return bool(_FEE_WORDS.search(name) or PAID_ADDON_RE.search(name))
+            return bool(_FEE_WORDS.search(name) or CHARGE_ADDON_ROW_RE.search(name))
         goods = None
         product_rows = [li for li in last.line_items if (li.get("price") or 0) > 0 and not _is_charge_row(li)]
         if qty == 1 and len(product_rows) >= 2:
@@ -670,9 +697,14 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                     continue
                 # No price, and the label is an acknowledgement, card
                 # tokenisation or a document sent to you: not a purchase,
-                # whatever "protection" or "warranty" appear in it.
-                if not positive and NON_CHARGE_ACK_RE.search(label) and not UNPRICED_ADDON_RE.search(
-                        NON_CHARGE_ACK_RE.sub(" ", label)):
+                # whatever "protection" or "warranty" appear in it. "Email me
+                # my travel insurance certificate" and "I accept the Travel
+                # Insurance Policy" name an add-on but buy nothing; only a
+                # buying word ("Add travel insurance and email me the
+                # policy") makes such a box a purchase.
+                if not positive and (is_document_or_policy_box(label) or (
+                        NON_CHARGE_ACK_RE.search(label)
+                        and not UNPRICED_ADDON_RE.search(NON_CHARGE_ACK_RE.sub(" ", label)))):
                     continue
                 # A radio group is a required choice (shipping speed, payment
                 # method, size). Its default is basket sneaking only when the

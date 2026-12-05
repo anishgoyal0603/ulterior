@@ -364,5 +364,50 @@ test("checkout preferences are not paid extras; named extras are", () => {
   }
 });
 
+// --- fourteenth code review (December 2026) ---------------------------------
+test("an unpriced auto-renewing plan is a repeating charge; preferences and documents are not", () => {
+  assert.strictEqual(typeof C.isUnpricedRecurringPlan, "function");
+  for (const l of ["I agree to auto-renew my Pro membership monthly", "Auto-renew my subscription every month"]) {
+    assert.strictEqual(C.isUnpricedRecurringPlan(l), true, l);
+  }
+  for (const l of ["Subscribe to our monthly newsletter", "Send me monthly order updates", "Free monthly membership",
+                   "Email me my monthly membership invoice", "Pay in 3 monthly instalments with the plan",
+                   "Auto-renew my Pro membership ₹149/month"]) {
+    assert.strictEqual(C.isUnpricedRecurringPlan(l), false, l);
+  }
+});
+
+test("a document or policy about an add-on buys nothing unless it also buys", () => {
+  for (const l of ["Email me my travel insurance certificate", "Send me my extended warranty receipt",
+                   "Email me my membership invoice", "I accept the Travel Insurance Policy"]) {
+    assert.strictEqual(C.isDocumentOrPolicyBox(l), true, l);
+  }
+  for (const l of ["Add travel insurance and email me the policy", "Buy an extended warranty", "Add travel insurance"]) {
+    assert.strictEqual(C.isDocumentOrPolicyBox(l), false, l);
+  }
+});
+
+test("a pack size is not a quantity; a multiplier is", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "extension", "src", "detect.js"), "utf8");
+  const m = src.match(/const QTY_TEXT_RE = (\/.*\/i);/);
+  assert.ok(m, "QTY_TEXT_RE not found");
+  const re = eval(m[1]);
+  const qty = (t) => { const q = t.match(re); return q ? +(q[1] || q[2] || q[3]) : 1; };
+  for (const t of ["Juice 250ml x 6", "Biscuits 70g x 12", "Rice 1 kg x 2", "Shampoo 180 ML x 3"]) assert.strictEqual(qty(t), 1, t);
+  assert.strictEqual(qty("Cotton Shirt x 2"), 2);
+  assert.strictEqual(qty("Qty: 3"), 3);
+});
+
+test("a tax named before its amount is a note, not the row's amount", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "extension", "src", "detect.js"), "utf8");
+  const m = src.match(/const INCL_NOTE_RE = (\/.*\/gi);/);
+  assert.ok(m, "INCL_NOTE_RE not found");
+  const re = eval(m[1]);
+  const left = (t) => C.parseAmounts(t.replace(re, " ")).map((a) => a.value);
+  assert.deepStrictEqual(left("₹457 incl. GST ₹70"), [457]);
+  assert.deepStrictEqual(left("₹457 incl. ₹70 GST"), [457]);
+  assert.deepStrictEqual(left("₹457 inclusive of taxes: ₹70"), [457]);
+});
+
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
 console.log("all passed");

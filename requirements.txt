@@ -27,3 +27,7 @@ anthropic==0.40.*
 # the first thing anyone runs after cloning.
 pytest==8.*
 httpx==0.27.*
+# Domain ownership checks (app/domains.py): the DNS TXT record. Pure Python.
+dnspython==2.*
+# Encrypted backups (scripts/backup.py): AES-256-GCM and scrypt.
+cryptography>=42

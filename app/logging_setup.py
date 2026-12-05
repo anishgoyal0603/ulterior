@@ -1,0 +1,139 @@
+"""
+Structured logs with secrets removed (2.17, OPS1).
+
+Two problems this fixes:
+  * Logs were free text. Finding every action taken with one key, or every
+    deletion, meant grepping prose.
+  * Nothing stopped a secret reaching a log line: an exception message with a
+    database URL and its password, an Authorization header echoed in a
+    debug message, a key pasted into a field that was then logged.
+
+configure_logging() installs, on the root logger and on uvicorn's loggers:
+  * a formatter writing ONE JSON object per line (LOG_FORMAT=json, the
+    production default) with time, level, logger, message, the request's
+    correlation id and key id when known, and any `extra={...}` fields;
+  * a filter that redacts secrets from the message, the arguments, the
+    extras and the exception text: Ulterior API keys (keeping the public key
+    id), Bearer tokens, Anthropic keys, passwords in URLs, and the literal
+    values of KEY_PEPPER, BACKUP_PASSPHRASE, API_KEYS and ANTHROPIC_API_KEY.
+"""
+import contextvars
+import json
+import logging
+import os
+import re
+import sys
+from datetime import datetime, timezone
+
+CORRELATION_ID: contextvars.ContextVar = contextvars.ContextVar("ulterior_correlation_id", default=None)
+KEY_ID: contextvars.ContextVar = contextvars.ContextVar("ulterior_key_id", default=None)
+
+_PATTERNS = [
+    (re.compile(r"\b(ult_[0-9a-f]{12})_[A-Za-z0-9_-]{16,}"), r"\1_[REDACTED]"),
+    (re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(x-api-key['\"]?\s*[:=]\s*['\"]?)[^\s'\",}]+"), r"\1[REDACTED]"),
+    (re.compile(r"\bsk-ant-[A-Za-z0-9_-]{8,}"), "sk-ant-[REDACTED]"),
+    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s@/]+@"), r"\1[REDACTED]@"),
+    (re.compile(r"(?i)\b(password|passwd|pwd|secret|token|api_key|apikey)(['\"]?\s*[:=]\s*['\"]?)[^\s'\",;&}]+"),
+     r"\1\2[REDACTED]"),
+]
+_STANDARD = set(vars(logging.LogRecord("x", 0, "", 0, "", (), None)).keys()) | {"message", "asctime"}
+
+
+def _literal_secrets():
+    out = []
+    for name in ("KEY_PEPPER", "BACKUP_PASSPHRASE", "ANTHROPIC_API_KEY", "POSTGRES_PASSWORD"):
+        v = (os.environ.get(name) or "").strip()
+        if len(v) >= 8:
+            out.append(v)
+    for entry in (os.environ.get("API_KEYS", "") + "," + os.environ.get("ADMIN_API_KEYS", "")).split(","):
+        key = entry.split(":", 1)[-1].strip()
+        if len(key) >= 8:
+            out.append(key)
+    return sorted(set(out), key=len, reverse=True)
+
+
+def redact_secrets(text: str) -> str:
+    if not text:
+        return text
+    text = str(text)
+    for secret in _literal_secrets():
+        text = text.replace(secret, "[REDACTED]")
+    for pattern, repl in _PATTERNS:
+        text = pattern.sub(repl, text)
+    return text
+
+
+class SecretRedactionFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            record.msg = redact_secrets(record.getMessage())
+            record.args = ()
+            if record.exc_info and not record.exc_text:
+                record.exc_text = logging.Formatter().formatException(record.exc_info)
+            if record.exc_text:
+                record.exc_text = redact_secrets(record.exc_text)
+            for k, v in list(vars(record).items()):
+                if k not in _STANDARD and isinstance(v, str):
+                    setattr(record, k, redact_secrets(v))
+            if getattr(record, "correlation_id", None) is None:
+                record.correlation_id = CORRELATION_ID.get()
+            if getattr(record, "key_id", None) is None:
+                record.key_id = KEY_ID.get()
+        except Exception:
+            pass
+        return True
+
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        out = {
+            "ts": datetime.fromtimestamp(record.created, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "level": record.levelname,
+            "logger": record.name,
+            "msg": record.getMessage(),
+        }
+        for k, v in vars(record).items():
+            if k in _STANDARD or k.startswith("_") or v is None:
+                continue
+            try:
+                json.dumps(v)
+                out[k] = v
+            except (TypeError, ValueError):
+                out[k] = str(v)
+        if record.exc_text:
+            out["exc"] = record.exc_text
+        elif record.exc_info:
+            out["exc"] = redact_secrets(self.formatException(record.exc_info))
+        return json.dumps(out, ensure_ascii=False)
+
+
+_configured = False
+
+
+def configure_logging(fmt: str = None, level: int = logging.INFO) -> None:
+    """Idempotent. Safe to call from the API, the worker and scripts."""
+    global _configured
+    from . import config
+    fmt = (fmt or config.LOG_FORMAT or "text").lower()
+    root = logging.getLogger()
+    if not _configured:
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(JsonFormatter() if fmt == "json" else
+                             logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        handler.addFilter(SecretRedactionFilter())
+        handler._ulterior = True
+        root.addHandler(handler)
+        if root.level == logging.NOTSET or root.level > level:
+            root.setLevel(level)
+        _configured = True
+    # Every handler anyone else attached (uvicorn's, a test's) redacts too.
+    for name in ("", "uvicorn", "uvicorn.error", "uvicorn.access", "app", "capture", "detectors"):
+        lg = logging.getLogger(name)
+        for h in lg.handlers:
+            if not any(isinstance(f, SecretRedactionFilter) for f in h.filters):
+                h.addFilter(SecretRedactionFilter())
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        lg = logging.getLogger(name)
+        if not any(isinstance(f, SecretRedactionFilter) for f in lg.filters):
+            lg.addFilter(SecretRedactionFilter())

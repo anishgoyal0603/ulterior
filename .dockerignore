@@ -1,0 +1,26 @@
+# Keep the image to what runs. Tests, review dumps, local databases,
+# virtualenvs and git history never go into it.
+.git
+.github
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+tests
+audit_dumps
+dist
+screenshots
+evidence
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.har
+sandbox-results*.json

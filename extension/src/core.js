@@ -120,6 +120,39 @@
   const UNPRICED_ADDON_RE = /\b((?:add|include)\s+(?:this\s+|an?\s+|the\s+|my\s+)?(?:\w+[\s-]+){0,2}(?:extra|protection|warranty|insurance|cover|gift\s*wrap(?:ping)?|tip|donation|membership|plan|add[\s-]?on)|add[\s-]?on|donat(?:e|ion)|contribut(?:e|ion)|charity|tip|round\s+up|insur(?:e|ance)|gift\s*wrap|extended\s+warranty|protection\s+plan|membership|travel\s+insurance)\b|बीमा|दान|सहयोग\s*राशि/i;
   const NON_CHARGE_ACK_RE = /\b(privacy|data\s+protection|polic(?:y|ies)|tokeni[sz]\w*|rbi|save\s+(?:my\s+|this\s+)?card|e-?mail\s+me|send\s+me|receipt|certificate|invoice|preferences?|gstin|gst\s+(?:details|number|no\.?)|address\s+book|saved\s+address(?:es)?|gift\s+(?:message|note|card\s+message))\b/gi;
 
+  // An unpriced box about a document sent to you or a policy you accept is
+  // not a purchase, whatever add-on it names ("Email me my travel insurance
+  // certificate", "I accept the Travel Insurance Policy") -- unless it also
+  // buys something ("Add travel insurance and email me the policy"). Kept in
+  // step with DOCUMENT_BOX_RE / PURCHASE_VERB_RE in detectors/vocab.py.
+  const DOCUMENT_BOX_RE = /\b(e-?mail\s+me|send\s+me|receipt|certificate|invoice|polic(?:y|ies)|privacy|data\s+protection)\b/i;
+  const PURCHASE_VERB_RE = /\b(add|adding|buy|purchase|donate|contribute)\b/i;
+  function isDocumentOrPolicyBox(label) {
+    return DOCUMENT_BOX_RE.test(label || "") && !PURCHASE_VERB_RE.test(label || "");
+  }
+
+  // The narrow part of BENEFIT_RE: a benefit or a preference by itself. Not
+  // "agree", "terms", "apply" or "save", which also appear in "I agree to
+  // auto-renew my Pro membership" -- a paid plan (as PREFERENCE_RE in vocab.py).
+  const PREFERENCE_RE = /\b(wallet|balance|cash\s*back|coupon|points|super\s*coins|credits?|rewards?|notify|updates|newsletter|whats\s*app|remember\s+me|keep\s+me|signed\s+in|gst\s+invoice|billing\s+address|same\s+as)\b|वॉलेट|कैशबैक|कूपन/i;
+  // Words of a paid plan (as _PAID_PLAN_RE in layer1_flow.py).
+  const PAID_PLAN_RE = /\b(pro|plus|premium|tier|plan|membership|member|charged|billed|renews?|auto[\s-]?renew(al|s|ing)?|subscription)\b|सदस्यता/i;
+  // Sign-ups for mail, not for a plan (as NON_COMMITMENT_SUBSCRIBE).
+  const MAIL_SIGNUP_RE = /\b(newsletter|mailing\s+list|emails?\s+updates?|stay\s+(updated|informed|in\s+the\s+loop)|notify\s+me|(?:email|news|deal|offer|restock)\s+alerts?)\b/i;
+  const INSTALMENT_RE = /\b(emi|emis|instal+ments?|pay\s*later|no[\s-]cost)\b/i;
+
+  /** A pre-ticked box with NO price that still commits you to a repeating
+   *  charge: "I agree to auto-renew my Pro membership monthly", "Auto-renew
+   *  my subscription every month". Not a mail sign-up, a preference, a
+   *  document, an instalment, or anything free. */
+  function isUnpricedRecurringPlan(label) {
+    const t = label || "";
+    if (!RECURRING_BILLING_PATTERNS.some((p) => p.test(t)) || INSTALMENT_RE.test(t)) return false;
+    if (parseAmounts(t).length) return false;
+    if (/\bfree\b|मुफ़्त|मुफ्त/i.test(t)) return false;
+    return PAID_PLAN_RE.test(t) && !PREFERENCE_RE.test(t) && !MAIL_SIGNUP_RE.test(t) && !isDocumentOrPolicyBox(t);
+  }
+
   // Things that are ticked FOR you but in your favour, or are not purchases at
   // all. A pre-ticked "Use ₹50 wallet balance" is not basket sneaking.
   const BENEFIT_RE = /\b(wallet|balance|cash\s*back|coupon|discount|offer\s+applied|points|super\s*coins|credits?|rewards?|save|savings|use\s+my|apply|terms|agree|remember\s+me|keep\s+me|signed\s+in|notify|whats\s*app|updates|newsletter|gst\s+invoice|billing\s+address|same\s+as)\b|वॉलेट|कैशबैक|कूपन|छूट|शर्तें|सहमत/i;
@@ -783,7 +816,8 @@
 
   const api = {
     VERSION, SUPPORTED_SITES, parseAmounts, formatINR, FEE_LABEL_RE, TOTAL_LABELS, PAY_BUTTON_RE, BUY_VERB_RE,
-    PAID_ADDON_RE, UNPRICED_ADDON_RE, NON_CHARGE_ACK_RE, BENEFIT_RE, DECLINE_RE, URGENCY_PATTERNS, GUILT_PATTERNS,
+    PAID_ADDON_RE, UNPRICED_ADDON_RE, NON_CHARGE_ACK_RE, BENEFIT_RE, PREFERENCE_RE, PAID_PLAN_RE, MAIL_SIGNUP_RE,
+    DOCUMENT_BOX_RE, PURCHASE_VERB_RE, isDocumentOrPolicyBox, isUnpricedRecurringPlan, DECLINE_RE, URGENCY_PATTERNS, GUILT_PATTERNS,
     RECURRING_BILLING_PATTERNS, DOUBLE_NEGATIVE_PATTERNS, OPT_OUT_LABEL_PATTERNS, isOptOutLabel,
     QTY_RE, ITEM_COUNT_RE, disclosesCharges, isShaming, redact, normalizeQuotes, clip, siteOf, productKey, productIdParam,
     parseColor, contrastRatio, over, parseCountdown, fmtClock, judgeJourney,

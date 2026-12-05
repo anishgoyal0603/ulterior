@@ -54,6 +54,11 @@ class AuditJob(Base):
     coverage_json = Column(Text, nullable=True)
     # Who checked the findings against the screenshots before the report went out.
     review_json = Column(Text, nullable=True)
+    # 2.17 (COST1): what this audit cost to run -- browser seconds, pages,
+    # screenshot bytes, LLM tokens and the estimate made from them.
+    cost_json = Column(Text, nullable=True)
+    # Which key started it (key id only, never the key).
+    created_by_key = Column(String(40), nullable=True)
 
     # cascade: deleting a job must delete its violations in the same
     # operation. Without this, bulk-deleting children separately and then
@@ -131,3 +136,65 @@ class PriceObservation(Base):
     price = Column(Float)
     observed_on = Column(Date, index=True)
     created_at = Column(DateTime, default=_utcnow_naive)
+
+
+class ApiKey(Base):
+    """An API key (2.17, WS2). Only a keyed hash of the secret is stored, so a
+    database leak does not leak working keys. Every key belongs to exactly
+    one organisation and has one role:
+
+      member     -- run and read that organisation's audits
+      org_admin  -- also delete that organisation's audits and manage its keys
+      superadmin -- the Ulterior operator: every organisation, global purge
+
+    Revoking a key sets revoked_at; it stops working on the next request.
+    """
+    __tablename__ = "api_keys"
+
+    id = Column(Integer, primary_key=True)
+    key_id = Column(String(24), unique=True, index=True, nullable=False)   # public part, safe to log
+    secret_hash = Column(String(64), nullable=False)                      # HMAC-SHA256(pepper, secret)
+    org = Column(String(80), index=True, nullable=False)
+    role = Column(String(20), nullable=False, default="member")
+    label = Column(String(120), nullable=True)
+    created_at = Column(DateTime, default=_utcnow_naive)
+    created_by = Column(String(24), nullable=True)                        # key_id of the creator
+    expires_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+
+
+class DeletionRecord(Base):
+    """Proof that an audit was deleted (2.17, RET1): which audit, whose,
+    why, when, by which key, and what was removed and verified gone. Holds no
+    audited content -- that is what was deleted."""
+    __tablename__ = "deletion_records"
+
+    id = Column(Integer, primary_key=True)
+    job_id = Column(Integer, index=True)
+    org = Column(String(80), index=True)
+    reason = Column(String(40))              # api_delete | org_purge | global_purge | retention
+    deleted_at = Column(DateTime, default=_utcnow_naive, index=True)
+    deleted_by = Column(String(24), nullable=True)   # key_id, or "system"
+    rows_removed = Column(Integer, default=0)
+    files_removed = Column(Integer, default=0)
+    verified = Column(Integer, default=0)    # 1 = nothing of it left in the database or on disk
+    detail = Column(Text, nullable=True)
+
+
+class VerifiedDomain(Base):
+    """A site an organisation has proved it controls (2.17, DG1), by a DNS TXT
+    record or a file on the site. Pasted-URL audits are limited to these."""
+    __tablename__ = "verified_domains"
+    __table_args__ = (Index("uq_verified_domains_org_domain", "org", "domain", unique=True),)
+
+    id = Column(Integer, primary_key=True)
+    org = Column(String(80), index=True, nullable=False)
+    domain = Column(String(253), index=True, nullable=False)
+    token = Column(String(64), nullable=False)
+    created_at = Column(DateTime, default=_utcnow_naive)
+    verified_at = Column(DateTime, nullable=True)
+    method = Column(String(20), nullable=True)          # dns_txt | http_file | operator
+    # Only for a site's own STAGING copy with sandbox payments, set by the
+    # Ulterior operator: allows the "staging_sandbox" action policy.
+    sandbox_payments = Column(Integer, default=0)

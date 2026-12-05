@@ -134,6 +134,54 @@ ADMIN_API_KEYS = (
     else [k for k in API_KEYS if KEY_ORGS.get(k) == DEFAULT_ORG]
 )
 
+# --- 2.17: keys stored in the database (WS2) ---------------------------------
+# API keys now live in the api_keys table as keyed hashes, each bound to one
+# organisation and one role, and revocable (scripts/manage_keys.py). The
+# server-side secret mixed into every hash; without it a leaked table cannot
+# be brute-forced offline. Required in production.
+KEY_PEPPER = os.environ.get("KEY_PEPPER", "")
+# Keys in the API_KEYS variable are plaintext, cannot be revoked one by one
+# and are not stored hashed. In production they work only during migration
+# (scripts/manage_keys.py import-env), with this set to true.
+ALLOW_LEGACY_ENV_KEYS = os.environ.get(
+    "ALLOW_LEGACY_ENV_KEYS", "false" if IS_PRODUCTION else "true").strip().lower() in ("1", "true", "yes")
+
+# --- 2.17: what an audit browser may do (AG1) --------------------------------
+# read_only: enforced at the browser's network boundary (capture/action_policy.py):
+#   no request to a payment gateway, no order/payment/booking/subscription
+#   commit, no form POST that navigates, no card number in any request body.
+# staging_sandbox: only for a domain the operator marked sandbox_payments on
+#   its verified-domain record; never the default and never set here.
+ACTION_POLICY = os.environ.get("ACTION_POLICY", "read_only").strip().lower()
+
+# --- 2.17: domains, limits and costs (DG1, COST1) ----------------------------
+# Pasted-URL audits only of domains the organisation has verified it controls.
+REQUIRE_DOMAIN_VERIFICATION = os.environ.get(
+    "REQUIRE_DOMAIN_VERIFICATION", "true" if IS_PRODUCTION else "false").strip().lower() in ("1", "true", "yes")
+MAX_AUDITS_PER_DOMAIN_PER_DAY = max(1, int(os.environ.get("MAX_AUDITS_PER_DOMAIN_PER_DAY", "20")))
+MAX_AUDITS_PER_ORG_PER_DAY = max(1, int(os.environ.get("MAX_AUDITS_PER_ORG_PER_DAY", "100")))
+# The address the crawler's traffic leaves from, shown to customers so they
+# can allowlist it. Set it once the staging host has a stable IP.
+EGRESS_PUBLIC_IP = os.environ.get("EGRESS_PUBLIC_IP", "").strip()
+# Cost estimate inputs (INR). Browser time is the main cost; LLM tokens are
+# priced separately when the optional language pass runs.
+COST_INR_PER_BROWSER_MINUTE = float(os.environ.get("COST_INR_PER_BROWSER_MINUTE", "0.60"))
+COST_INR_PER_GB_STORED_MONTH = float(os.environ.get("COST_INR_PER_GB_STORED_MONTH", "2.0"))
+COST_INR_PER_MTOK_IN = float(os.environ.get("COST_INR_PER_MTOK_IN", "260"))
+COST_INR_PER_MTOK_OUT = float(os.environ.get("COST_INR_PER_MTOK_OUT", "1300"))
+
+# --- 2.17: logs (OPS1) --------------------------------------------------------
+# "json": one JSON object per line, secrets redacted (app/logging_setup.py).
+LOG_FORMAT = os.environ.get("LOG_FORMAT", "json" if IS_PRODUCTION else "text").strip().lower()
+
+# A separate egress proxy (the "egress" service in docker-compose.yml). When
+# set, the crawling browser uses it instead of the in-process proxy, and the
+# worker container has no route to the internet of its own.
+EGRESS_PROXY_URL = os.environ.get("EGRESS_PROXY_URL", "").strip()
+# Its second listener, which also allows this deployment's own PUBLIC_BASE_URL
+# (only the hosted practice-store audits use it).
+EGRESS_PROXY_URL_TRUSTED = os.environ.get("EGRESS_PROXY_URL_TRUSTED", "").strip()
+
 # Route every crawling browser through the local egress proxy, which checks
 # the address it actually connects to (defeats DNS rebinding). "off" only to
 # diagnose a site that will not load.
@@ -220,14 +268,40 @@ def validate() -> None:
                     "connection is encrypted in transit."
                 )
 
-        # 3. Authentication must be configured -- this is what stops an
-        #    unauthenticated caller enumerating and deleting every audit.
-        if not API_KEYS:
+        # 3. Authentication. Keys live in the database as keyed hashes
+        #    (scripts/manage_keys.py); the pepper is what makes those hashes
+        #    useless to someone who copies the table. Whether at least one
+        #    usable key exists is checked at startup, once the database is up
+        #    (app.keys.require_usable_keys).
+        if len(KEY_PEPPER) < 32:
             problems.append(
-                "API_KEYS is not set. Production must not run unauthenticated -- "
-                "any caller could read and delete all audit data. Generate one "
-                "with: python -c \"import secrets; print(secrets.token_urlsafe(32))\""
+                "KEY_PEPPER is not set (or shorter than 32 characters). It is mixed into "
+                "every stored key hash. Generate one with: python -c \"import secrets; "
+                "print(secrets.token_urlsafe(48))\""
             )
+        if API_KEYS and not ALLOW_LEGACY_ENV_KEYS:
+            problems.append(
+                "API_KEYS holds plaintext keys, which cannot be revoked one by one. Move them "
+                "into the database with `python -m scripts.manage_keys import-env`, then unset "
+                "API_KEYS (or set ALLOW_LEGACY_ENV_KEYS=true for the migration window only)."
+            )
+        if not EGRESS_PROXY and not EGRESS_PROXY_URL:
+            problems.append(
+                "EGRESS_PROXY is off. Every crawling browser must go through the egress proxy "
+                "in production -- it is what checks the address each connection really goes to."
+            )
+        if ACTION_POLICY != "read_only":
+            problems.append(
+                f"ACTION_POLICY is {ACTION_POLICY!r}. Production audits are read-only; a "
+                "sandbox-payment policy is granted per verified staging domain, not globally."
+            )
+        if not REQUIRE_DOMAIN_VERIFICATION:
+            problems.append(
+                "REQUIRE_DOMAIN_VERIFICATION is off. In production a pasted-URL audit must be "
+                "of a domain the organisation has proved it controls."
+            )
+        if not API_KEYS:
+            pass
         else:
             weak = [k for k in API_KEYS if len(k) < 24]
             if weak:
@@ -324,6 +398,9 @@ def startup_report() -> str:
         f"env={APP_ENV} debug={DEBUG} db={db_kind} "
         f"llm_layer3={'enabled' if ANTHROPIC_API_KEY else 'offline-rules'} "
         f"cors_origins={len(CORS_ALLOW_ORIGINS)} "
-        f"api_keys={len(API_KEYS)} admin_keys={len(ADMIN_API_KEYS)} "
+        f"env_api_keys={len(API_KEYS)} env_admin_keys={len(ADMIN_API_KEYS)} "
+        f"legacy_env_keys={'allowed' if ALLOW_LEGACY_ENV_KEYS else 'refused'} "
+        f"action_policy={ACTION_POLICY} domain_verification={'on' if REQUIRE_DOMAIN_VERIFICATION else 'off'} "
+        f"egress={'external' if EGRESS_PROXY_URL else ('in-process' if EGRESS_PROXY else 'OFF')} "
         f"retention_days={RETENTION_DAYS}"
     )

@@ -59,8 +59,14 @@ class NavigationGuard:
     explicitly, so a production crawl can never read the server's disk.
     """
 
-    def __init__(self, allow_file: bool = False, trusted_origins=None):
+    def __init__(self, allow_file: bool = False, trusted_origins=None, policy: str = None):
+        from .action_policy import ACTIVE_POLICY, ActionLog, POLICIES
         self.allow_file = allow_file
+        # AG1: what the browser may DO, enforced on every request below.
+        # Unknown values fall back to read_only -- never to "anything goes".
+        chosen = policy or ACTIVE_POLICY.get()
+        self.policy = chosen if chosen in POLICIES else "read_only"
+        self.actions = ActionLog(self.policy)
         # Exact scheme://host:port origins configured by the server itself
         # (see SiteAdapter.trusted_origin). Never derived from user input.
         self.trusted_origins = {_origin(o) for o in (trusted_origins or []) if o}
@@ -84,12 +90,47 @@ class NavigationGuard:
             # An unexpected failure in the validator must not open the gate.
             return False
 
+    def _action_refusal(self, request):
+        """The action policy's verdict on this request (None = allowed).
+        Any error reading the request refuses a state-changing one."""
+        from .action_policy import decide
+        method = "GET"
+        try:
+            method = (request.method or "GET").upper()
+            body = None
+            if method not in ("GET", "HEAD", "OPTIONS"):
+                try:
+                    body = request.post_data
+                except Exception:
+                    body = None
+            try:
+                nav = bool(request.is_navigation_request())
+            except Exception:
+                nav = False
+            reason = decide(self.policy, method, request.url, getattr(request, "resource_type", "") or "",
+                            body, nav)
+            if reason is None and method not in ("GET", "HEAD", "OPTIONS"):
+                self.actions.allowed_writes += 1
+            return reason
+        except Exception:
+            return "unreadable request" if method not in ("GET", "HEAD", "OPTIONS") else None
+
     def install(self, page) -> None:
         """`page` may be a Page or a BrowserContext; capture/browser.py
         passes the context so that popups are guarded too."""
         def handler(route):
             url = route.request.url
             if self._is_allowed(url):
+                refusal = self._action_refusal(route.request)
+                if refusal:
+                    note = self.actions.note_refusal(refusal, route.request.method, url)
+                    if note not in self.blocked:
+                        self.blocked.append(note)
+                    try:
+                        route.abort("blockedbyclient")
+                    except Exception:
+                        pass
+                    return
                 try:
                     route.continue_()
                 except Exception:
@@ -158,7 +199,8 @@ def _origin(url: str) -> str:
     return f"{scheme}://{(u.hostname or '').lower()}:{port}"
 
 
-def install_navigation_guard(page, allow_file: bool = False, trusted_origins=None) -> NavigationGuard:
-    guard = NavigationGuard(allow_file=allow_file, trusted_origins=trusted_origins)
+def install_navigation_guard(page, allow_file: bool = False, trusted_origins=None,
+                             policy: str = None) -> NavigationGuard:
+    guard = NavigationGuard(allow_file=allow_file, trusted_origins=trusted_origins, policy=policy)
     guard.install(page)
     return guard

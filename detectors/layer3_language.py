@@ -343,6 +343,13 @@ def _call_anthropic(button_texts: List[str], choice_labels: List[str] = ()) -> d
         model="claude-sonnet-4-6", max_tokens=700, system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": content}],
     )
+    # COST1: the model's own token counts go on the audit's cost record.
+    try:
+        from app.costs import add_llm_usage
+        usage = getattr(resp, "usage", None)
+        add_llm_usage(getattr(usage, "input_tokens", 0), getattr(usage, "output_tokens", 0))
+    except Exception:
+        pass
     return _parse_model_json(resp.content[0].text)
 
 
@@ -355,8 +362,12 @@ def _call_anthropic(button_texts: List[str], choice_labels: List[str] = ()) -> d
 _TLDS = ("com|in|net|org|io|co|app|xyz|info|biz|link|dev|me|ly|gg|ai|to|cc|tk|ml|ga|cf|gq|top|site|online|"
          "shop|store|club|live|click|ru|cn|us|uk|de|fr|su|pw|ws|tv|fm|gl|bz|sh|icu|buzz|monster|rest|cyou|"
          "work|today|page|tech|cloud|zip|mov|bit|one|vip|win|loan|bid|cam|lol|fun|space|website|news")
-_URLISH = re.compile(r"https?://\S+|\bwww\.\S+|\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,10}/\S*"
-                     r"|\b[a-z0-9-]{2,}(?:\.[a-z0-9-]+)*\.(?:" + _TLDS + r")\b")
+# A scheme or "www" in any case ("HTTPS://", "WWW."), and a bare host whose
+# labels are in any case ("Evil-Shop.com", "EVIL.COM") with a TLD written
+# all lower or ALL CAPS. A mixed-case "TLD" is a sentence: "Pvt.Ltd",
+# "Mr.Sharma", "Node.js" and "decline.In" are not links and stay as written.
+_URLISH = re.compile(r"(?i:https?://\S+|\bwww\.\S+)|\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,10}/\S*"
+                     r"|\b[A-Za-z0-9-]{2,}(?:\.[A-Za-z0-9-]+)*\.(?:" + _TLDS + "|" + _TLDS.upper() + r")\b")
 # Legal conclusions. Findings say "resembles"; a model explanation that says
 # "violates the CCPA Guidelines" would put a legal determination into the
 # Observation Report (tests/test_report_language.py guards the rest of it).

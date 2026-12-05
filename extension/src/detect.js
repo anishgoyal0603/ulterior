@@ -229,7 +229,8 @@
   const BENEFIT_CAP_RE = /(?:\bcover(?:age)?\s*(?:of|up\s*to|upto|worth|for)?|\bsum\s+insured\s*(?:of)?|\binsured\s+(?:for|up\s*to|upto)|\bup\s*to|\bupto)\s*(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?/gi;
   // A tax note inside the value cell, with no brackets: "₹457 <small>incl.
   // ₹82 GST</small>" -- the ₹82 is part of the ₹457, not the row's amount.
-  const INCL_NOTE_RE = /\b(?:incl\.?|inclusive(?:\s+of)?|including|includes?)\s*(?:of\s+)?(?:all\s+)?(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?(?:\s*(?:gst|tax(?:es)?|vat|cess))?/gi;
+  // ...and the tax named first: "₹457 incl. GST ₹82".
+  const INCL_NOTE_RE = /\b(?:incl\.?|inclusive(?:\s+of)?|including|includes?)\s*(?:of\s+)?(?:all\s+)?(?:(?:gst|tax(?:es)?|vat|cess)\s*(?:of\s+)?[:\-]?\s*)?(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?(?:\s*(?:gst|tax(?:es)?|vat|cess))?/gi;
   const SAVING_CLAUSE_RE = /\b(?:save|saving|savings|cash\s*back|discount|off)\s*(?:up\s*to\s*)?(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?|(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?\s*(?:cash\s*back|off|discount|saved)\b/gi;
 
   /** The element's text without any struck-through part (a <s>/<del> or a
@@ -273,6 +274,9 @@
       if (t.length > 200) break;
       // ...nor a saving: "Delivery FREE <span>You save ₹40</span>" is free.
       const unconditional = t.replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ").replace(INCL_NOTE_RE, " ");
+      // Compared by VALUE: as text, "₹49" is inside "₹499", so a node
+      // holding a ₹49 condition was kept because the row also said ₹499.
+      const uncondValues = C.parseAmounts(unconditional).map((a) => a.value);
       const free = /\b(free|waived)\b/i.test(unconditional);
       // A value cell can hold a condition too: "FREE (on orders above ₹499)"
       // -- even with the amount in its own element ("above <b>₹499</b>"),
@@ -288,7 +292,7 @@
       const nodes = amountNodes(row, 20).filter((a) => !a.struck && !labelEl.contains(a.el)
         && C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ")
           .replace(INCL_NOTE_RE, " "))
-          .some((x) => unconditional.includes(x.raw)));
+          .some((x) => uncondValues.includes(x.value)));
       if (nodes.length) {
         if (free && nodes.every((a) => a.value <= 0)) return 0;
         return nodes[nodes.length - 1].value;
@@ -328,7 +332,7 @@
         // A payment offer, not a total: "Use UPI to pay and get ₹50
         // cashback", "Scan QR to pay & save ₹100", "With HDFC card you pay
         // ₹399" all matched "to pay" / "you pay" and outranked "Order Total".
-        if (priority <= 5 && /\b(cash\s*back|save|saving|discount|coupon|off|upi|wallet|bank|card|scan|qr|instant|effective|offer)\b/i
+        if (priority <= 5 && /\b(cash\s*back|save|saving|discount|coupon|off|upi|wallet|bank|card|scan|qr|instant|effective|offer|paytm|gpay|phonepe|net\s*banking)\b/i
               .test(text.replace(/\([^)]*\)/g, " "))) continue;
         if (/\b(?:how|ways?|choose|select|options?|method)\b[^.\n]{0,20}\bto\s+pay\b/i.test(text)
             && !C.parseAmounts(text).length) continue;
@@ -337,7 +341,7 @@
         // ...and the offer may sit in the value cell: <span>You pay</span>
         // <span>₹407 with UPI cashback</span>.
         if (priority <= 5 && row.length < 200
-            && /\b(cash\s*back|upi|wallet|bank|card|scan|qr|instant|effective|offer|coupon)\b/i
+            && /\b(cash\s*back|upi|wallet|bank|card|scan|qr|instant|effective|offer|coupon|paytm|gpay|phonepe|net\s*banking)\b/i
               .test(row.replace(/\([^)]*\)/g, " "))) continue;
         const v = amountForLabel(el);
         if (v === null || v <= 0) continue;
@@ -549,14 +553,18 @@
       // recurring plan: "Extended Warranty ₹299 (T&C apply)" and "I agree to
       // Auto-Renew ₹149/month" are charges (as on the server).
       const recurringWords = C.RECURRING_BILLING_PATTERNS.some((p) => p.test(label)) && !EMI_RE.test(label);
-      const pricedCharge = amounts.length > 0 && (C.PAID_ADDON_RE.test(label) || recurringWords);
+      // A repeating plan with no price on the box ("I agree to auto-renew my
+      // Pro membership monthly") is still a plan: "agree" must not drop it
+      // as a preference, and "membership" must not make it a one-off add-on.
+      const unpricedPlan = !amounts.length && C.isUnpricedRecurringPlan(label);
+      const pricedCharge = (amounts.length > 0 && (C.PAID_ADDON_RE.test(label) || recurringWords)) || unpricedPlan;
       if (C.BENEFIT_RE.test(label) && !pricedCharge) return;
       // A radio is one of a REQUIRED choice. Its default is only the shop's
       // choice made for you when the group offers an explicit "no" or a free
       // option -- not when it picks between Monthly and Annual, or between
       // two ways to pay.
       if (isRadio && !groupHasDecline(el)) return;
-      if (recurringWords && amounts.length) {
+      if (recurringWords && (amounts.length || unpricedPlan)) {
         findings.push({
           code: "DP-12", tier: "provable",
           title: "A repeating charge was already selected for you",
@@ -572,7 +580,9 @@
       // No price: only an unambiguous paid extra counts, and never an
       // acknowledgement, card tokenisation or a document sent to you ("I
       // accept the Data Protection Policy", "Email me my warranty certificate").
-      if (!amounts.length && (!C.UNPRICED_ADDON_RE.test(label)
+      // ...nor a document or policy about an add-on ("Email me my travel
+      // insurance certificate", "I accept the Travel Insurance Policy").
+      if (!amounts.length && (!C.UNPRICED_ADDON_RE.test(label) || C.isDocumentOrPolicyBox(label)
                               || !C.UNPRICED_ADDON_RE.test(label.replace(C.NON_CHARGE_ACK_RE, " ")))) return;
       const ev = { add_on: C.clip(C.redact(label), 110), state: "selected when the page loaded, before you touched it" };
       if (amounts.length) ev.price = C.formatINR(amounts[0].value);
@@ -823,8 +833,9 @@
    *  in its row -- a sibling "Qty: 2", a number box, a quantity dropdown. A
    *  row total of ₹998 for two ₹499 items is not a price change. */
   // An explicit "Qty: 2", or a standalone multiplier ("× 2", "(2×)"). Not
-  // product specs: "10x Optical Zoom", "90 x 100 inch", "2x Faster".
-  const QTY_TEXT_RE = /\b(?:qty|quantity)\s*[:.]?\s*(\d{1,2})\b|(?:^|[\s(])[x×]\s*(\d{1,2})(?![\d.]|\s*[x×]\s*\d)(?=\s*(?:[)·,|]|$))|(?:^|\()(\d{1,2})\s*[x×]\)/i;
+  // product specs: "10x Optical Zoom", "90 x 100 inch", "2x Faster" -- nor
+  // a pack of units: "250ml x 6", "70g x 12", "1 kg x 2" is one pack.
+  const QTY_TEXT_RE = /\b(?:qty|quantity)\s*[:.]?\s*(\d{1,2})\b|(?:^|(?<!\d\s?(?:ml|l|ltr|litres?|liters?|g|gm|gms|grams?|kg|mg|oz|lbs?|cm|mm|m|in|inch|ft|pcs?|pieces?|tabs?|caps?)\.?)[\s(])[x×]\s*(\d{1,2})(?![\d.]|\s*[x×]\s*\d)(?=\s*(?:[)·,|]|$))|(?:^|\()(\d{1,2})\s*[x×]\)/i;
   const QTY_CONTROL = 'input[type=number], input[name*="qty" i], input[name*="quantity" i], select[name*="qty" i], select[name*="quantity" i], select[aria-label*="qty" i], select[aria-label*="quantity" i]';
 
   function rowQuantity(el) {

@@ -1,5 +1,17 @@
 # Ulterior by The Odyssey
 
+> **Release status (2.17, December 2026): controlled staging only.** Not ready for an external merchant pilot or production.
+> 2.17 fixes the cross-tenant deletion bug and moves API keys into the database (hashed, one organisation and role each, revocable). It also adds:
+> - a network-isolated crawler with an egress proxy;
+> - a read-only action/payment guard enforced on every browser request;
+> - domain verification and per-domain limits;
+> - cost per audit;
+> - structured, secret-free logs;
+> - encrypted backups with a restore test;
+> - verified deletion.
+>
+> **Running locally (`APP_ENV=development`) needs no keys and no `KEY_PEPPER`.** Only a production deployment does (`KEY_PEPPER`, key migration) — see [docs/security/SECURE_STAGING.md](docs/security/SECURE_STAGING.md).
+
 SIH26199 · automated auditing for India's 13 specified dark patterns.
 
 Automated compliance auditor for India's **Guidelines for Prevention and

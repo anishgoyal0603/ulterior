@@ -237,16 +237,16 @@ Stop the server first (**Ctrl+C**), then:
 Expect:
 
 ```
-733 passed, 106 deselected, 1 warning
+847 passed, 108 deselected, 1 warning
 ```
 
 ### Reading that line
 
-**`106 deselected` is not a problem, and there is nothing to remove.** It is
+**`108 deselected` is not a problem, and there is nothing to remove.** It is
 that command doing exactly what you asked. `-m "not ui"` means *skip the tests
-marked `ui`* — the 106 browser tests that launch a real server and drive a real
+marked `ui`* — the 108 browser tests that launch a real server and drive a real
 Chromium window. pytest is reporting how many it set aside on your
-instruction. Drop the flag and all 839 run.
+instruction. Drop the flag and all 955 run.
 
 **`1 warning` is also fine.** It comes from inside Starlette's own code, not
 this project. Ours are at zero and a test keeps them there.

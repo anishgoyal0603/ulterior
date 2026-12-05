@@ -20,7 +20,8 @@ logger = logging.getLogger("ulterior.worker")
 
 
 def main(poll_seconds: float = 3.0) -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from .logging_setup import configure_logging
+    configure_logging()
     # The same fail-fast checks as the API: a worker must not run against
     # SQLite, an unencrypted database, or without keys in production.
     config.validate()

@@ -43,3 +43,6 @@ dist/
 
 # Output of scripts/audit_url.py --json (generated, not source)
 sandbox-results*.json
+
+# ---- Review dumps (pasted into code reviews; generated, not source) ----
+audit_dumps/

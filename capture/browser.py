@@ -72,7 +72,13 @@ def launch_browser(playwright, headless: bool = True, trust_own_server: bool = F
     address that was checked at connect time. Use this, never chromium.launch()."""
     from app import config
     kwargs = {"headless": headless, "args": list(SAFE_CHROMIUM_ARGS)}
-    if config.EGRESS_PROXY:
+    if config.EGRESS_PROXY_URL:
+        # The separate egress service (docker-compose.yml): the worker has no
+        # other route out, so this is enforced by the network, not by us.
+        url = config.EGRESS_PROXY_URL_TRUSTED if (trust_own_server and config.EGRESS_PROXY_URL_TRUSTED) \
+            else config.EGRESS_PROXY_URL
+        kwargs["proxy"] = {"server": url}
+    elif config.EGRESS_PROXY:
         from .egress_proxy import shared_proxy
         kwargs["proxy"] = {"server": f"http://127.0.0.1:{shared_proxy(trust_own_server).port}"}
     return playwright.chromium.launch(**kwargs)

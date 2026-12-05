@@ -190,6 +190,11 @@ def _valid_keys(monkeypatch):
     monkeypatch.setattr(config, "ADMIN_API_KEYS", keys)
     monkeypatch.setattr(config, "_raw_admin", keys[0])          # set explicitly, as production requires
     monkeypatch.setattr(config, "PUBLIC_BASE_URL", "https://a.com")
+    # 2.17: env keys only during the migration window, and a pepper always.
+    monkeypatch.setattr(config, "ALLOW_LEGACY_ENV_KEYS", True)
+    monkeypatch.setattr(config, "KEY_PEPPER", "p" * 48)
+    monkeypatch.setattr(config, "REQUIRE_DOMAIN_VERIFICATION", True)     # the production default
+    monkeypatch.setattr(config, "ACTION_POLICY", "read_only")
 
 
 def test_production_requires_explicit_admin_keys_and_a_public_demo_url(monkeypatch):
@@ -254,13 +259,31 @@ def test_debug_defaults_off():
 # --- New: authentication is mandatory in production ------------------------
 
 def test_production_refuses_to_start_without_api_keys(monkeypatch):
+    """2.17: keys live in the database, so "no key at all" is checked at
+    startup once the database is up -- and the server refuses to serve."""
+    from app import keys
     monkeypatch.setattr(config, "IS_PRODUCTION", True)
     monkeypatch.setattr(config, "API_KEYS", [])
     monkeypatch.setattr(config, "ADMIN_API_KEYS", [])
+    monkeypatch.setattr(keys, "active_key_count", lambda max_age=30.0: 0)
+    with pytest.raises(RuntimeError, match="No API key exists"):
+        keys.require_usable_keys()
+    monkeypatch.setattr(keys, "active_key_count", lambda max_age=30.0: 1)
+    keys.require_usable_keys()
+
+
+def test_production_refuses_plaintext_env_keys_and_a_missing_pepper(monkeypatch):
+    _valid_keys(monkeypatch)
+    monkeypatch.setattr(config, "IS_PRODUCTION", True)
     monkeypatch.setattr(config, "DATABASE_URL", "postgresql://u:p@h/d?sslmode=require")
     monkeypatch.setattr(config, "CORS_ALLOW_ORIGINS", ["https://a.com"])
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h/d?sslmode=require")
-    with pytest.raises(config.ConfigError, match="API_KEYS"):
+    monkeypatch.setattr(config, "ALLOW_LEGACY_ENV_KEYS", False)
+    with pytest.raises(config.ConfigError, match="plaintext keys"):
+        config.validate()
+    monkeypatch.setattr(config, "ALLOW_LEGACY_ENV_KEYS", True)
+    monkeypatch.setattr(config, "KEY_PEPPER", "")
+    with pytest.raises(config.ConfigError, match="KEY_PEPPER"):
         config.validate()
 
 

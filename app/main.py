@@ -25,11 +25,15 @@ from .middleware import (
     CorrelationIdMiddleware,
     RateLimitMiddleware,
 )
-from .auth import require_api_key, require_admin_key, require_caller, Caller, can_see
-from .retention import purge_expired, delete_job_evidence, evidence_of, remove_evidence
+from .auth import require_api_key, require_caller, require_org_admin, require_superadmin, Caller, can_see
+from .retention import purge_expired, delete_job_evidence, delete_jobs
 from .privacy import redact
 
 logger = logging.getLogger(__name__)
+
+# OPS1: JSON lines in production, and secrets redacted from every log line.
+from .logging_setup import configure_logging
+configure_logging()
 
 # Fail fast: refuses to start if production configuration is unsafe
 # (SQLite in prod, no TLS on the DB connection, wildcard/plain-HTTP CORS).
@@ -73,6 +77,9 @@ async def lifespan(_app: FastAPI):
     started it, and it cannot be started without that stop being registered.
     """
     init_db()
+    # WS2: production does not serve without a way to authenticate.
+    from .keys import require_usable_keys
+    require_usable_keys()
     logger.info("Ulterior by The Odyssey starting - %s", config.startup_report())
 
     # Say it loudly, at the only moment it can still be fixed calmly.
@@ -201,6 +208,7 @@ def _to_job_out(job: models.AuditJob) -> schemas.AuditJobOut:
         coverage=json.loads(job.coverage_json) if job.coverage_json else None,
         review=json.loads(job.review_json) if job.review_json else None,
         attempts=job.attempts or 0,
+        cost=json.loads(job.cost_json) if job.cost_json else None,
         violations=[_to_violation_out(v) for v in job.violations],
     )
 
@@ -292,6 +300,18 @@ def create_audit(payload: schemas.AuditJobCreate, db: Session = Depends(get_db),
             detail="Auditing a pasted URL needs a permission record: who allowed it "
                    "(owner_name, organisation, authority) and confirmed: true.",
         )
+    if payload.target_urls and (config.REQUIRE_DOMAIN_VERIFICATION or config.IS_PRODUCTION):
+        # DG1: only domains this organisation has proved it controls, and
+        # within the per-domain / per-organisation daily limits.
+        from . import domains
+        try:
+            if config.REQUIRE_DOMAIN_VERIFICATION:
+                domains.require_verified(db, caller.org, payload.target_urls)
+            domains.check_daily_limits(db, caller.org, payload.target_urls)
+        except domains.LimitExceeded as e:
+            raise HTTPException(status_code=429, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=403, detail=str(e))
     try:
         job_id = submit_audit_job(payload.adapter_name, payload.target_urls,
                                   use_llm=payload.use_llm,
@@ -309,6 +329,9 @@ def create_audit(payload: schemas.AuditJobCreate, db: Session = Depends(get_db),
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     job = db.get(models.AuditJob, job_id)
+    if job.created_by_key is None:
+        job.created_by_key = caller.key_id
+        db.commit()
     return _to_job_out(job)
 
 
@@ -482,48 +505,197 @@ def summary(db: Session = Depends(get_db),
 
 @app.delete("/audits/{job_id}", status_code=204)
 def delete_audit(job_id: int = PathParam(..., ge=1, lt=2**63, description="Audit job id"), db: Session = Depends(get_db),
-                 _key: str = Depends(require_admin_key)):
+                 caller: Caller = Depends(require_org_admin)):
     """
     Hard-delete an audit and everything derived from it: the job row, all
-    violation records, and the captured screenshot files on disk.
+    violation records, and the captured screenshot files on disk -- then
+    check that nothing is left and record the proof (GET /deletions).
 
-    This is the data-deletion control for this app. Because there are no
-    user accounts, there is no "delete my account" flow to build — the
-    personal data at risk here is whatever the crawler captured from an
-    audited page, and this endpoint removes it at its actual granularity:
-    the audit run.
+    Scoped like every read (2.17, WS2): an organisation's admin key deletes
+    only its own organisation's audits. Another organisation's audit answers
+    404, exactly like one that does not exist. It used to be enough to hold
+    ANY admin key.
     """
-    job = db.get(models.AuditJob, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    evidence = evidence_of(job)
-    # ORM cascade (see models.AuditJob.violations) removes the child
-    # violation rows as part of this delete -- do not bulk-delete them
-    # separately first, or the session's loaded children go stale.
-    db.delete(job)
-    db.commit()
-    remove_evidence(evidence)        # only once the rows are really gone
+    job = _own_job(db, job_id, caller)
+    if job.status in ("pending", "running"):
+        raise HTTPException(status_code=409, detail="Stop this audit first (POST /audits/{id}/cancel).")
+    delete_jobs(db, [job], "api_delete", caller.key_id)
+    logger.info("audit deleted", extra={"event": "audit_deleted", "job_id": job_id,
+                                        "org": caller.org, "key_id": caller.key_id})
     return None
 
 
+GLOBAL_PURGE_CONFIRMATION = "DELETE-EVERY-ORGANISATION"
+
+
 @app.delete("/audits", status_code=200)
-def purge_all_audits(db: Session = Depends(get_db),
-                     _key: str = Depends(require_admin_key)):
-    """Purge every audit, violation, and captured screenshot. Full reset."""
-    jobs = db.query(models.AuditJob).all()
-    jobs_deleted = 0
-    violations_deleted = 0
-    doomed = []
-    for job in jobs:
-        doomed.append(evidence_of(job))
-        violations_deleted += len(job.violations)
-        db.delete(job)   # cascade removes children
-        jobs_deleted += 1
+def purge_audits(scope: str = Query("org", pattern="^(org|all)$",
+                                    description="org: this organisation's audits. all: every organisation (operator only)."),
+                 confirm: str = Query("", max_length=40),
+                 db: Session = Depends(get_db), caller: Caller = Depends(require_org_admin)):
+    """Delete every FINISHED audit of the caller's organisation (scope=org).
+
+    scope=all deletes every organisation's audits. It needs the operator
+    (superadmin) role AND confirm=DELETE-EVERY-ORGANISATION: before 2.17 any
+    admin key, of any organisation, wiped the whole database with one call.
+    Queued and running audits are left alone; cancel them first."""
+    q = db.query(models.AuditJob).filter(models.AuditJob.status.notin_(("pending", "running")))
+    if scope == "all":
+        if not caller.admin:
+            raise HTTPException(status_code=403, detail="Only the Ulterior operator can delete every organisation's audits.")
+        if confirm != GLOBAL_PURGE_CONFIRMATION:
+            raise HTTPException(status_code=400,
+                                detail=f"Add confirm={GLOBAL_PURGE_CONFIRMATION} to delete every organisation's audits.")
+        reason = "global_purge"
+    else:
+        q = _org_only(q, caller)
+        reason = "org_purge"
+    result = delete_jobs(db, q.all(), reason, caller.key_id)
+    logger.warning("audits purged", extra={"event": "audits_purged", "scope": scope, "org": caller.org,
+                                           "key_id": caller.key_id, "jobs": result["jobs_deleted"]})
+    return {"scope": scope, **result}
+
+
+def _org_only(query, caller: Caller):
+    """The caller's OWN organisation only -- even for the operator. A purge
+    of "my organisation" must never reach anyone else's audits."""
+    if caller.org == config.DEFAULT_ORG:
+        return query.filter((models.AuditJob.org == caller.org) | models.AuditJob.org.is_(None))
+    return query.filter(models.AuditJob.org == caller.org)
+
+
+@app.get("/deletions")
+def list_deletions(limit: int = Query(100, ge=1, le=500), db: Session = Depends(get_db),
+                   caller: Caller = Depends(require_org_admin)):
+    """Proof of deletion: what was deleted, when, why, by which key, and
+    whether a check afterwards found anything left. Own organisation only
+    (the operator sees all)."""
+    q = db.query(models.DeletionRecord)
+    if not caller.admin:
+        q = q.filter(models.DeletionRecord.org == caller.org)
+    rows = q.order_by(models.DeletionRecord.deleted_at.desc()).limit(limit).all()
+    return [{"job_id": r.job_id, "org": r.org, "reason": r.reason, "deleted_at": r.deleted_at,
+             "deleted_by": r.deleted_by, "rows_removed": r.rows_removed, "files_removed": r.files_removed,
+             "verified": bool(r.verified), "detail": r.detail} for r in rows]
+
+
+# ------------------------------------------------------------- API keys (WS2)
+
+@app.post("/keys", status_code=201)
+def create_api_key(payload: schemas.KeyCreate, db: Session = Depends(get_db),
+                   caller: Caller = Depends(require_org_admin)):
+    """Make a key. An org admin makes keys for its own organisation only, and
+    never a superadmin key; the operator may make any. The key is returned
+    ONCE -- only its hash is stored."""
+    from .keys import create_key, KeyError_
+    org = (payload.org or caller.org).strip().lower()
+    if not caller.admin:
+        if org != caller.org:
+            raise HTTPException(status_code=403, detail="You can only make keys for your own organisation.")
+        if payload.role == "superadmin":
+            raise HTTPException(status_code=403, detail="Only the Ulterior operator can make operator keys.")
+    try:
+        plaintext, row = create_key(db, org, payload.role, payload.label or "", created_by=caller.key_id,
+                                    expires_days=payload.expires_days)
+    except KeyError_ as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    logger.info("api key created", extra={"event": "key_created", "org": org, "role": row.role,
+                                          "new_key_id": row.key_id, "key_id": caller.key_id})
+    return {"key": plaintext, "key_id": row.key_id, "org": row.org, "role": row.role,
+            "expires_at": row.expires_at, "note": "Store this key now. It cannot be shown again."}
+
+
+@app.get("/keys")
+def list_api_keys(db: Session = Depends(get_db), caller: Caller = Depends(require_org_admin)):
+    """Keys of the caller's organisation (the operator: all). Never secrets."""
+    q = db.query(models.ApiKey)
+    if not caller.admin:
+        q = q.filter(models.ApiKey.org == caller.org)
+    return [{"key_id": k.key_id, "org": k.org, "role": k.role, "label": k.label, "created_at": k.created_at,
+             "created_by": k.created_by, "expires_at": k.expires_at, "revoked_at": k.revoked_at,
+             "last_used_at": k.last_used_at} for k in q.order_by(models.ApiKey.created_at.desc()).all()]
+
+
+@app.delete("/keys/{key_id}", status_code=204)
+def revoke_api_key(key_id: str = PathParam(..., min_length=6, max_length=24, pattern=r"^[A-Za-z0-9]+$"),
+                   db: Session = Depends(get_db), caller: Caller = Depends(require_org_admin)):
+    """Revoke a key. Works on the next request. Another organisation's key
+    answers 404."""
+    from .keys import revoke_key
+    if not revoke_key(db, key_id, None if caller.admin else caller.org):
+        raise HTTPException(status_code=404, detail="Key not found")
+    logger.warning("api key revoked", extra={"event": "key_revoked", "revoked_key_id": key_id,
+                                             "key_id": caller.key_id, "org": caller.org})
+    return None
+
+
+# ------------------------------------------------------- domains (DG1)
+
+@app.post("/domains", status_code=201)
+def add_domain(payload: schemas.DomainCreate, db: Session = Depends(get_db),
+               caller: Caller = Depends(require_org_admin)):
+    """Start proving the organisation controls a domain. Returns the token
+    and the two ways to publish it."""
+    from . import domains
+    try:
+        row = domains.start(db, caller.org, payload.domain)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return domains.describe(row)
+
+
+@app.get("/domains")
+def list_domains(db: Session = Depends(get_db), caller: Caller = Depends(require_caller)):
+    from . import domains
+    q = db.query(models.VerifiedDomain)
+    if not caller.admin:
+        q = q.filter(models.VerifiedDomain.org == caller.org)
+    return [domains.describe(r) for r in q.order_by(models.VerifiedDomain.domain).all()]
+
+
+@app.post("/domains/{domain}/verify")
+def verify_domain(domain: str = PathParam(..., min_length=3, max_length=253),
+                  db: Session = Depends(get_db), caller: Caller = Depends(require_org_admin)):
+    """Check the DNS TXT record or the file on the site now."""
+    from . import domains
+    row = (db.query(models.VerifiedDomain)
+           .filter(models.VerifiedDomain.org == caller.org,
+                   models.VerifiedDomain.domain == domains.normalise(domain)).first())
+    if not row:
+        raise HTTPException(status_code=404, detail="Domain not found")
+    ok, how = domains.check(row)
+    if ok:
+        row.verified_at = row.verified_at or models._utcnow_naive()
+        row.method = how
+        db.commit()
+    return {**domains.describe(row), "checked": how if ok else "not found yet"}
+
+
+@app.post("/domains/{domain}/sandbox")
+def set_domain_sandbox(enabled: bool = Query(...), org: str = Query(..., max_length=40),
+                       domain: str = PathParam(..., min_length=3, max_length=253),
+                       db: Session = Depends(get_db), caller: Caller = Depends(require_superadmin)):
+    """Operator only: mark a verified STAGING domain as using sandbox
+    payments, which is what allows a state-changing audit there."""
+    from . import domains
+    row = (db.query(models.VerifiedDomain)
+           .filter(models.VerifiedDomain.org == org, models.VerifiedDomain.domain == domains.normalise(domain)).first())
+    if not row or not row.verified_at:
+        raise HTTPException(status_code=404, detail="No verified domain by that name for that organisation.")
+    row.sandbox_payments = 1 if enabled else 0
     db.commit()
-    for evidence in doomed:
-        remove_evidence(evidence)
-    return {"jobs_deleted": jobs_deleted, "violations_deleted": violations_deleted}
+    return domains.describe(row)
+
+
+# ------------------------------------------------------- usage and cost (COST1)
+
+@app.get("/usage")
+def usage(days: int = Query(30, ge=1, le=366), db: Session = Depends(get_db),
+          caller: Caller = Depends(require_caller)):
+    """Audits run and what they cost, for the caller's organisation (the
+    operator may pass nothing and sees every organisation)."""
+    from .costs import usage_summary
+    return usage_summary(db, None if caller.admin else caller.org, days)
 
 
 def _delete_evidence_files(job: models.AuditJob) -> None:

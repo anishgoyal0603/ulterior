@@ -22,7 +22,7 @@ import re
 from typing import List, Optional
 
 from .taxonomy import BY_CODE, PROVABLE, CORROBORATED, INDICATIVE, clamp_confidence
-from .vocab import RECURRING_BILLING_TERMS, BENEFIT_RE, PREFERENCE_RE, matches_any as _matches_any, is_recurring_label, positive_amounts, strip_non_charge_amounts  # noqa: F401
+from .vocab import RECURRING_BILLING_TERMS, BENEFIT_RE, PREFERENCE_RE, is_document_or_policy_box, matches_any as _matches_any, is_recurring_label, positive_amounts, strip_non_charge_amounts  # noqa: F401
 from .layer1_rules import Violation
 from capture.funnel_walker import FunnelTrace
 from capture.state_extractor import PageState, parse_money
@@ -412,7 +412,9 @@ NON_COMMITMENT_SUBSCRIBE = [
     r"\bnewsletter\b", r"\bmailing list\b", r"\bemail(s)? updates?\b",
     r"\bsubscribe (to|for) (our |the )?(newsletter|updates?|emails?|blog|deals?|alerts?)\b",
     r"\bstay (updated|informed|in the loop)\b", r"\bget (our )?updates?\b",
-    r"\bnotify me\b", r"\balerts?\b",
+    # Not bare "alerts": "Renewal alerts" and "Pro ₹199/month with fraud
+    # alerts" are part of a paid plan. Only alerts that are mail.
+    r"\bnotify me\b", r"\b(?:email|news|deal|offer|restock)\s+alerts?\b",
 ]
 
 # A recurring PRICE: an amount tied to a period. This is what a paid plan has
@@ -517,20 +519,46 @@ def _text_near_button(state, button, chars: int = 400, occurrence: int = 0, tota
 _EMI_LINE = re.compile(r"\b(emi|emis|instal+ments?|pay later|no[\s-]cost)\b", re.IGNORECASE)
 
 
+# Where one rendered line holds several separate statements: a bullet or
+# bar separator, or a sentence end before a capital. "Pro ₹499/month,
+# renews automatically. No-cost EMI on cards" is a plan disclosure and an
+# EMI note on one line; dropping the whole line for its EMI part hid the
+# disclosure, and DP-05 then said the recurring charge was never shown.
+_SEGMENT_SPLIT = re.compile(r"\s*[·•|]\s*|(?<=\.)\s+(?=[A-Z])")
+
+
+def _drop_segments(text: str, drop) -> str:
+    """Each line with the segments `drop` says no to removed. A line with
+    nothing removed is kept exactly as it was (other code matches whole
+    lines against button labels)."""
+    out = []
+    for ln in (text or "").splitlines():
+        segs = [sg for sg in _SEGMENT_SPLIT.split(ln) if sg is not None]
+        kept = [sg for sg in segs if not drop(sg)]
+        if len(kept) == len(segs):
+            out.append(ln)
+        elif kept and any(sg.strip() for sg in kept):
+            out.append(" · ".join(sg.strip() for sg in kept if sg.strip()))
+    return "\n".join(out)
+
+
 def _billing_text(text: str) -> str:
     """The text a recurring-charge disclosure is looked for in: without EMI
-    lines and without newsletter / mailing-list lines. A footer "Get our
-    monthly newsletter" on the checkout of a one-time purchase is not a late
-    disclosure of a subscription."""
-    return "\n".join(ln for ln in _without_emi_lines(text).splitlines()
-                     if not _matches_any(ln, NON_COMMITMENT_SUBSCRIBE))
+    statements and without newsletter / mailing-list statements. A footer
+    "Get our monthly newsletter" on the checkout of a one-time purchase is
+    not a late disclosure of a subscription. A statement that carries a
+    recurring price is never dropped, whatever else it says."""
+    return _drop_segments(_without_emi_lines(text),
+                          lambda sg: bool(_matches_any(sg, NON_COMMITMENT_SUBSCRIBE))
+                          and not _RECURRING_PRICE_RE.search(sg))
 
 
 def _without_emi_lines(text: str) -> str:
-    """Drop instalment lines: "EMI from ₹200 monthly" is a way to pay for one
-    purchase, not a recurring subscription, and read as one it made a
-    checkout with an EMI option look like a late subscription disclosure."""
-    return "\n".join(ln for ln in (text or "").splitlines() if not _EMI_LINE.search(ln))
+    """Drop instalment statements: "EMI from ₹200 monthly" is a way to pay
+    for one purchase, not a recurring subscription, and read as one it made
+    a checkout with an EMI option look like a late subscription disclosure.
+    Only the EMI statement goes, not the rest of its line."""
+    return _drop_segments(text, lambda sg: bool(_EMI_LINE.search(sg)))
 
 
 def _first_commitment_state(trace: FunnelTrace):
@@ -741,8 +769,12 @@ def detect_saas_billing(trace: FunnelTrace) -> List[Violation]:
                 # ("Auto-renew my Pro membership"). "Subscribe to our monthly
                 # newsletter" and "Send me monthly order updates" are free
                 # email preferences, and were reported here at PROVABLE 1.0.
+                # Nor is a document or policy about the plan ("Email me my
+                # monthly membership invoice", "I accept the subscription
+                # policy"): it buys nothing.
                 if (_matches_any(control.label_text, NON_COMMITMENT_SUBSCRIBE)
                         or PREFERENCE_RE.search(control.label_text)
+                        or is_document_or_policy_box(control.label_text)
                         or not _PAID_PLAN_RE.search(control.label_text)
                         or re.search(r"\bfree\b", control.label_text, re.IGNORECASE)):
                     continue

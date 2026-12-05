@@ -507,6 +507,14 @@ def test_the_extension_carries_the_same_name():
     assert manifest["name"] == "Ulterior by The Odyssey", manifest["name"]
 
 
+def _an_operator_key_exists():
+    from app.db import SessionLocal, init_db
+    from app.keys import create_key
+    init_db()
+    with SessionLocal() as db:
+        create_key(db, "team", "superadmin", "test operator")
+
+
 def test_production_assets_must_be_revalidated_so_a_deploy_reaches_everyone(monkeypatch):
     """Production used to send NO Cache-Control on the pages and their assets.
 
@@ -527,6 +535,7 @@ def test_production_assets_must_be_revalidated_so_a_deploy_reaches_everyone(monk
     from app.main import app
 
     monkeypatch.setattr(config, "IS_PRODUCTION", True)
+    _an_operator_key_exists()        # production refuses to start without one (2.17)
     with TestClient(app) as client:
         for path in ("/", "/landing/landing.css", "/landing/landing.js",
                      "/demo/", "/demo/demo.css", "/demo/demo.js",
@@ -581,6 +590,7 @@ def test_a_304_repeats_the_page_policy_and_never_the_api_one(monkeypatch):
 
     api_policy = "default-src 'none'; frame-ancestors 'none'"
     monkeypatch.setattr(config, "IS_PRODUCTION", True)
+    _an_operator_key_exists()        # production refuses to start without one (2.17)
     with TestClient(app) as client:
         for path in ("/", "/demo/", "/dashboard/", "/storefront/cart.html"):
             first = client.get(path)
@@ -625,7 +635,9 @@ def test_the_audit_pdf_route_answers_honestly(client):
 def test_the_privacy_page_and_extension_download_are_served(client):
     r = client.get("/privacy")
     assert r.status_code == 200 and "text/html" in r.headers["content-type"]
-    assert "is not\n      sent to us" in r.text or "is not sent to us" in r.text
+    # Whitespace-insensitive: on a Windows checkout (CRLF) the page is served
+    # with "\r\n" and the old "is not\n      sent" match failed.
+    assert "is not sent to us" in " ".join(r.text.split())
     assert "storage.local" in r.text and "Report this page" in r.text
     z = client.get("/download/ulterior-extension.zip")
     assert z.status_code == 200 and z.headers["content-type"] == "application/zip"

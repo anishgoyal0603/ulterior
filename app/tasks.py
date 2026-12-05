@@ -149,6 +149,18 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
         work_dir = os.path.join(DEFAULT_EVIDENCE_DIR, f"job_{job_id}.a{attempt}.tmp")
         shutil.rmtree(work_dir, ignore_errors=True)
 
+        # AG1: what the browser may do is decided here, on the server, from
+        # the organisation's verified domains -- never by the page or the
+        # request. Read-only unless EVERY target is a verified staging domain
+        # the operator marked as using sandbox payments.
+        from capture.action_policy import ACTIVE_POLICY, policy_for_job
+        ACTIVE_POLICY.set(policy_for_job(db, job.org, target_urls))
+        # COST1: measure this run.
+        import time as _time
+        from .costs import estimate, folder_bytes, start_llm_meter
+        llm_meter = start_llm_meter()
+        walk_started = _time.monotonic()
+
         if auto_discover and target_urls:
             # Discovery mode: one URL in, and the crawler finds its own way to
             # the checkout. The URL was already SSRF-validated in
@@ -167,6 +179,8 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
         # A stopped walk is not analysed: findings from half a funnel would
         # read as a complete audit.
         violations = [] if getattr(trace, "cancelled", False) else audit(trace, use_llm=use_llm)
+        cost = estimate(_time.monotonic() - walk_started, len(getattr(trace, "states", []) or []),
+                        folder_bytes(work_dir), llm_meter)
 
         db.expire_all()
         job = db.get(AuditJob, job_id)
@@ -249,8 +263,27 @@ def _run_job(job_id: int, adapter_name: Optional[str], target_urls: Optional[Lis
             evidence_manifest_json=json.dumps(build_manifest(job_id, site_name, trace.screenshots, stored)),
             # What each of the 13 patterns could and could not be checked on.
             coverage_json=json.dumps(assess_coverage(trace, [s_["pattern_code"] for s_ in stored])),
+            cost_json=json.dumps(cost),
         )).rowcount
         if won != 1:
+            db.rollback()
+            # Cancelled between the check above and this write: the row is
+            # still this attempt's and still "running", with cancel_requested
+            # set. Left alone it stayed "running" until the stale-job sweep;
+            # it is cancelled now, the same way as the branch above.
+            stopped = db.execute(sa_update(AuditJob).where(
+                *_fenced(job_id, attempt),
+                func.coalesce(AuditJob.cancel_requested, 0) == 1,
+            ).values(
+                status="cancelled", site_name=site_name, completed_at=_utcnow(),
+                error_message=("Cancelled before it finished. No findings were recorded; "
+                               "screenshots taken so far are kept until the retention period ends."))).rowcount
+            if stopped == 1:
+                _promote(work_dir, final_dir)
+                work_dir = None
+                _commit_or_discard(db, final_dir)
+                logger.info("Audit job %s was cancelled as it finished; its findings were discarded", job_id)
+                return
             db.rollback()
             logger.info("Audit job %s attempt %s lost the job (replaced, cancelled or deleted); "
                         "its results were discarded", job_id, attempt)

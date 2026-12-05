@@ -71,7 +71,14 @@ def _default_trusted() -> set:
 class EgressProxy:
     def __init__(self, resolver: Optional[Callable[[str, int], List[str]]] = None,
                  ip_allowed: Optional[Callable[[str], bool]] = None,
-                 trusted_hostports: Optional[set] = None):
+                 trusted_hostports: Optional[set] = None,
+                 listen_host: str = "127.0.0.1", listen_port: int = 0):
+        # listen_host other than loopback: the standalone egress service
+        # (python -m capture.egress_proxy), reachable only on the private
+        # network shared with the workers. Clients from public addresses
+        # are refused there too -- it must never act as an open proxy.
+        self.listen_host = listen_host
+        self.listen_port = listen_port
         self.resolver = resolver or _default_resolver
         self.ip_allowed = ip_allowed or _default_ip_allowed
         self.trusted = trusted_hostports if trusted_hostports is not None else (
@@ -96,7 +103,7 @@ class EgressProxy:
             self._loop = asyncio.new_event_loop()
             asyncio.set_event_loop(self._loop)
             server = self._loop.run_until_complete(
-                asyncio.start_server(self._handle, host="127.0.0.1", port=0))
+                asyncio.start_server(self._handle, host=self.listen_host, port=self.listen_port))
             self.port = server.sockets[0].getsockname()[1]
         except BaseException as exc:      # noqa: BLE001 -- reported to start()
             self._error = exc
@@ -133,6 +140,10 @@ class EgressProxy:
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         upstream_writer = None
         try:
+            peer = (writer.get_extra_info("peername") or ("", 0))[0]
+            if not _private_client(peer):
+                writer.close()
+                return
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=30)
             if len(head) > _MAX_HEAD:
                 return await self._reply(writer, 431, "Request header too large")
@@ -267,6 +278,18 @@ _shared: dict = {}
 _shared_lock = threading.Lock()
 
 
+def _private_client(ip: str) -> bool:
+    """Loopback or a private-network peer (a worker on the internal compose
+    network). Anything else is refused before a byte is read."""
+    try:
+        addr = ipaddress.ip_address((ip or "").split("%")[0])
+    except ValueError:
+        return False
+    if getattr(addr, "ipv4_mapped", None):
+        addr = addr.ipv4_mapped
+    return addr.is_loopback or addr.is_private
+
+
 def shared_proxy(trust_own_server: bool = False) -> EgressProxy:
     """One proxy per process and kind, started on first use.
 
@@ -282,3 +305,37 @@ def shared_proxy(trust_own_server: bool = False) -> EgressProxy:
             proxy.start()
             _shared[trust_own_server] = proxy
         return proxy
+
+
+def main(argv=None) -> None:
+    """The standalone egress service (docker-compose.yml "egress").
+
+    Two listeners: one that trusts nothing (customer audits) and one that
+    also allows this deployment's own PUBLIC_BASE_URL (the hosted practice
+    store). The worker container sits on an internal network with no route
+    out; these listeners are its only way to the internet, and every
+    connection they make is checked at connect time."""
+    import argparse
+    import signal
+    import logging
+    from app.logging_setup import configure_logging
+    configure_logging()
+    ap = argparse.ArgumentParser(description="Ulterior egress proxy")
+    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--port", type=int, default=8899, help="untrusted listener (customer audits)")
+    ap.add_argument("--trusted-port", type=int, default=8898, help="listener that also allows PUBLIC_BASE_URL")
+    args = ap.parse_args(argv)
+    plain = EgressProxy(trusted_hostports=set(), listen_host=args.host, listen_port=args.port)
+    own = EgressProxy(trusted_hostports=None, listen_host=args.host, listen_port=args.trusted_port)
+    plain.start()
+    own.start()
+    logging.getLogger("ulterior.egress").info(
+        "egress proxy listening", extra={"event": "egress_started", "port": plain.port, "trusted_port": own.port})
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    stop.wait()
+
+
+if __name__ == "__main__":
+    main()
