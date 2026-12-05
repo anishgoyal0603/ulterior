@@ -679,6 +679,25 @@ def test_one_text_node_fees_and_totals_and_hidden_or_repeated_wording(ctx, fresh
     assert "not receiving updates" not in json.dumps(dp11)
 
 
+def test_bracketed_notes_value_notes_ticked_opt_outs_and_styled_boxes(ctx, fresh, site):
+    """Nineteenth review: "₹457 incl. ₹82 GST" on the product page is ₹457;
+    "<b>₹457</b> <small>(₹82 GST)</small>" is a ₹457 total; "FREE (₹40
+    value)" is free; an unticked "Do not send me offers" does not hide the
+    ticked one; a visually hidden box with a <label for> is still seen."""
+    fresh.goto(f"{site}/shop/r19-product.html")
+    p = results_for(ctx, "r19-product.html", want=lambda r: r.get("page") == "product")
+    fresh.click("#buy")
+    fresh.wait_for_url("**/r19-checkout.html")
+    r = results_for(ctx, "r19-checkout.html", want=lambda r: r.get("total"))
+    assert r["total"]["value"] == "₹457", r.get("total")
+    assert not any(f["value"] == "₹40" for f in r.get("fees", [])), r.get("fees")
+    assert "DP-08" not in codes(r), r["findings"]
+    dp11 = [f for f in r["findings"] if f["code"] == "DP-11"]
+    texts = json.dumps(dp11)
+    assert "Do not send me offers" in texts, dp11
+    assert "marketing calls" in texts, dp11
+
+
 def test_a_cheaper_second_item_is_not_called_a_match(ctx, fresh, site):
     fresh.goto(f"{site}/shop/multi-product.html")
     results_for(ctx, "multi-product.html", want=lambda r: r.get("page") == "product")

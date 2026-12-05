@@ -1,7 +1,7 @@
 # Ulterior by The Odyssey
 
-> **Release status (2.17, December 2026): controlled staging only.** Not ready for an external merchant pilot or production.
-> 2.17 fixes the cross-tenant deletion bug and moves API keys into the database (hashed, one organisation and role each, revocable). It also adds:
+> **Release status (2.23, December 2026): controlled staging only.** Not ready for an external merchant pilot or production.
+> 2.17 to 2.23 fix the cross-tenant deletion bug, close review rounds 14-19, and move API keys into the database (hashed, one organisation and role each, revocable). Since 2.17 there is also:
 > - a network-isolated crawler with an egress proxy;
 > - a read-only action/payment guard enforced on every browser request;
 > - domain verification and per-domain limits;

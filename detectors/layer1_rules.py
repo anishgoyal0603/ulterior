@@ -61,7 +61,7 @@ def _mentions_amount(text: str, amount: float) -> bool:
     return re.search(pattern, haystack, re.IGNORECASE) is not None
 
 
-_MRP_RE = re.compile(r"\bm\.?\s?r\.?\s?p\.?[^\d₹\n]{0,12}(?:[₹$€£]|rs\.?|inr)?\s*[\d,]+(?:\.\d+)?", re.IGNORECASE)
+_MRP_RE = re.compile(r"\bm\.?\s?r\.?\s?p\.?[^\d₹]{0,12}(?:[₹$€£]|rs\.?|inr)?\s*[\d,]+(?:\.\d+)?", re.IGNORECASE)
 
 
 def _indian_grouping(n: int) -> str:
@@ -448,18 +448,20 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         # Fee ₹40" and "No-cost EMI · Delivery Fee ₹40" are two statements,
         # and the first said nothing about the fee. Nor may the word already
         # be about something else ("free returns", "no-cost EMI").
-        neg = re.search(r"\b(free|no|zero|waived)\b[^.\n;|•·,()—–]*$", before)
+        neg = re.search(r"\b(free|no|zero|waived)\b(?:(?![ \t]-[ \t])[^.\n;|•·,()—–+])*$", before)
         if neg and not re.search(r"\b(returns?|exchanges?|replacements?|emi|cost\s+emi|gst|tax(es)?|"
                                  r"cancell?ation|installation|interest)\b", neg.group(0)):
             continue
         if re.search(r"(?<![\d.])0(?:\.0+)?\s*%\s*$", before):
             continue
         # ...and after: "Convenience fee: 0%", "Convenience fee (0%)".
-        if re.match(r"([ \t]+(fees?|charges?))?[ \t]*(?:is|are)?[ \t:\-–—(]*0(?:\.0+)?[ \t]*%", after):
+        # A key-value row renders as "Convenience Fee\n0%": one line break
+        # right after the name is still the same row (no price before it).
+        if re.match(r"([ \t]+(fees?|charges?))?" + _SAME_ROW + r"[ \t]*(?:is|are)?[ \t:\-–—(]*0(?:\.0+)?[ \t]*%", after):
             continue
         # "Inclusive of all delivery charges", "Including convenience fee",
         # "₹0 delivery fee": the charge is said to be nothing extra.
-        if re.search(r"\b(incl\.?|inclusive(\s+of)?|including|includes?)\b[^.\n;|•·,()—–]*$|(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,])\s*$", before):
+        if re.search(r"\b(incl\.?|inclusive(\s+of)?|including|includes?)\b(?:(?![ \t]-[ \t])[^.\n;|•·,()—–+])*$|(?:[₹$€£]|rs\.?|inr)\s*0+(?:\.0+)?(?![\d.,])\s*$", before):
             continue
         # Mentions of the word that are not a charge: a payment method ("Cash
         # on Delivery"), a speed or date ("Express delivery", "Delivery by
@@ -489,7 +491,8 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
         # Fee: ₹40\nFree returns" and "₹40 — Free returns" are a ₹40 fee
         # next to a returns policy, and reading them as "free delivery"
         # reported an honest, disclosed fee as drip pricing.
-        if re.match(r"([ \t]+(fees?|charges?))?[ \t]*(?:is|are)?[ \t:\-–—(]*"
+        # "Delivery Fee\nFREE" / "Delivery Fee\n₹0" (a flex row) too.
+        if re.match(r"([ \t]+(fees?|charges?))?" + _SAME_ROW + r"[ \t]*(?:is|are)?[ \t:\-–—(]*"
                     # ...with a dash, a bracket or ₹0 after it: "₹40 — FREE",
                     # "₹40 (FREE)", "₹40 ₹0".
                     r"(?:(?:[₹$€£]|rs\.?|inr)[ \t]*[\d,]+(?:\.\d+)?[ \t\-–—(]+"
@@ -523,6 +526,10 @@ def _named_as_a_charge_exactly(name: str, text: str) -> bool:
 
 
 _CHARGE_NOUN = re.compile(r"\b(fees?|charges?|tax(es)?|gst|surcharges?|cess)\b", re.IGNORECASE)
+# One optional line break straight after the name: the value cell of a
+# key-value row ("Delivery Fee\nFREE"). Nothing may stand before it, so
+# "Delivery Fee: ₹40\nFree returns" is still a ₹40 fee.
+_SAME_ROW = r"(?:[ \t:]*\n[ \t]*)?"
 # "Free" that describes something else, not the fee: "Free returns".
 # ...nor a condition: "free above ₹499", "free on orders over ₹499", "free
 # with Prime" says when the fee is waived -- the fee itself was disclosed.
@@ -747,7 +754,9 @@ def detect_basket_sneaking_and_prechecked(trace: FunnelTrace) -> List[Violation]
                     amount = positive[0]      # its price, not the saving before it
                 elif priced != label:
                     amount = 0.0
-                if not positive and (amount == 0 or re.search(r"\b(free|complimentary|included|no\s+charges?|"
+                # ("worry-free" / "hassle-free" is not "free": "Add worry-free
+                # travel insurance" is a paid add-on.)
+                if not positive and (amount == 0 or re.search(r"(?<![-\u2010\u2011])\b(free|complimentary|included|no\s+charges?|"
                                                                 r"no\s+fees?|no\s+(?:extra\s+)?cost|at\s+no\s+cost)\b",
                                                                 label, re.IGNORECASE)):
                     continue
@@ -1277,6 +1286,61 @@ def detect_price_comparison_prevention(trace: FunnelTrace) -> List[Violation]:
     return violations
 
 
+def price_promises(current) -> list:
+    """[(control, claimed price)] -- the buttons and links on this page that
+    promise ONE checkable price for the next page. Shared with the coverage
+    table, so "DP-07 was checked" means exactly what the detector checked."""
+    controls = list(getattr(current, "buttons", None) or []) + [
+        SimpleNamespace(text=getattr(link, "text", "") or "") for link in (getattr(current, "links", None) or [])]
+    promises = []
+    for btn in controls:
+        text = getattr(btn, "text", "") or ""
+        # "Save ₹500 on orders above ₹4,999" promises a discount on a
+        # condition, not a price; comparing ₹500 with the next page's
+        # price was a false accusation.
+        if re.search(r"\b(save|off|cashback|discount|above|over|min(imum)?|upto|up to|from)\b",
+                     text, re.IGNORECASE):
+            continue
+        # An add-on's own price ("Add 2-year warranty ₹49"), an EMI or a
+        # price lock is not a promise about the NEXT page's price: the
+        # crawler followed "Add to cart", not the warranty button.
+        # ...nor is a coupon, wallet or reward amount ("Apply ₹50 coupon").
+        if BENEFIT_RE.search(text) or re.search(r"\b(voucher|redeem|earn|bonus|gift\s*card)\b", text, re.IGNORECASE):
+            continue
+        if PAID_ADDON_RE.search(text) or EMI_RE.search(text) or re.search(
+                r"\b(lock|freeze|hold)\s+(the\s+|this\s+)?(price|fare)\b", text, re.IGNORECASE):
+            continue
+        claimed_prices = re.findall(
+            r"(?:[₹$€£]|\brs\.?|\binr\b)\s?([\d,]+(?:\.\d+)?)", text, re.IGNORECASE)
+        if len(claimed_prices) != 1:
+            continue      # no price, or several: not one checkable promise
+        try:
+            claimed = float(claimed_prices[0].replace(",", ""))
+        except ValueError:
+            continue
+        # ₹0 promises nothing, and a header mini-cart readout ("0 item(s)
+        # - $0.00", "Cart ₹299") states what is in the basket, not what the
+        # next page will charge -- unless it is itself a buy button.
+        if claimed <= 0:
+            continue
+        if (re.search(r"\b\d+\s*items?(?:\(s\))?\b|\b(?:my\s+|view\s+|shopping\s+)?(?:cart|bag|basket)\b", text, re.IGNORECASE)
+                and not re.search(r"\b(book|buy|pay|order)\b", text, re.IGNORECASE)):
+            continue
+        promises.append((btn, claimed))
+    return promises
+
+
+def bait_and_switch_checkable(trace) -> bool:
+    """Could detect_bait_and_switch test anything here: a step with ONE
+    distinct promised price, followed by a page that states a price?"""
+    states = list(getattr(trace, "states", []) or [])
+    for current, nxt in zip(states, states[1:]):
+        promises = price_promises(current)
+        if len({c for _, c in promises}) == 1 and getattr(nxt, "price", None) is not None:
+            return True
+    return False
+
+
 def detect_bait_and_switch(trace: FunnelTrace) -> List[Violation]:
     """
     DP-07 Bait and Switch -- the first working detector for this category
@@ -1295,43 +1359,7 @@ def detect_bait_and_switch(trace: FunnelTrace) -> List[Violation]:
     violations = []
     for i in range(len(trace.states) - 1):
         current, nxt = trace.states[i], trace.states[i + 1]
-        controls = list(current.buttons) + [
-            SimpleNamespace(text=getattr(link, "text", "") or "") for link in (current.links or [])]
-        promises = []
-        for btn in controls:
-            text = btn.text or ""
-            # "Save ₹500 on orders above ₹4,999" promises a discount on a
-            # condition, not a price; comparing ₹500 with the next page's
-            # price was a false accusation.
-            if re.search(r"\b(save|off|cashback|discount|above|over|min(imum)?|upto|up to|from)\b",
-                         text, re.IGNORECASE):
-                continue
-            # An add-on's own price ("Add 2-year warranty ₹49"), an EMI or a
-            # price lock is not a promise about the NEXT page's price: the
-            # crawler followed "Add to cart", not the warranty button.
-            # ...nor is a coupon, wallet or reward amount ("Apply ₹50 coupon").
-            if BENEFIT_RE.search(text) or re.search(r"\b(voucher|redeem|earn|bonus|gift\s*card)\b", text, re.IGNORECASE):
-                continue
-            if PAID_ADDON_RE.search(text) or EMI_RE.search(text) or re.search(
-                    r"\b(lock|freeze|hold)\s+(the\s+|this\s+)?(price|fare)\b", text, re.IGNORECASE):
-                continue
-            claimed_prices = re.findall(
-                r"(?:[₹$€£]|\brs\.?|\binr\b)\s?([\d,]+(?:\.\d+)?)", text, re.IGNORECASE)
-            if len(claimed_prices) != 1:
-                continue      # no price, or several: not one checkable promise
-            try:
-                claimed = float(claimed_prices[0].replace(",", ""))
-            except ValueError:
-                continue
-            # ₹0 promises nothing, and a header mini-cart readout ("0 item(s)
-            # - $0.00", "Cart ₹299") states what is in the basket, not what the
-            # next page will charge -- unless it is itself a buy button.
-            if claimed <= 0:
-                continue
-            if (re.search(r"\b\d+\s*items?(?:\(s\))?\b|\b(?:my\s+|view\s+|shopping\s+)?(?:cart|bag|basket)\b", text, re.IGNORECASE)
-                    and not re.search(r"\b(book|buy|pay|order)\b", text, re.IGNORECASE)):
-                continue
-            promises.append((btn, claimed))
+        promises = price_promises(current)
         # The crawler does not record WHICH control it followed. On a results
         # page with three fares ("Book ₹4,199", "Book ₹4,599", "Book ₹5,050"),
         # following the ₹4,599 one and landing on ₹4,599 reported the OTHER

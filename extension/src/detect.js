@@ -114,7 +114,10 @@
       if (!amounts.length || !isVisible(el) || !isVisible(digitsEl)) continue;
       // "₹457 (You save ₹100)", "₹457 (incl. ₹82 GST)": the amount OUTSIDE
       // the brackets is this node's figure; the note in brackets is not.
-      const outside = C.parseAmounts(txt.replace(/\([^)]*\)/g, " "));
+      // ...nor a threshold, saving or tax note in the same text: "₹457 incl.
+      // ₹82 GST" and "₹399 · Free delivery above ₹499" are ₹457 and ₹399.
+      const outside = C.parseAmounts(txt.replace(/\([^)]*\)/g, " ").replace(THRESHOLD_CLAUSE_RE, " ")
+        .replace(SAVING_CLAUSE_RE, " ").replace(INCL_NOTE_RE, " "));
       const primary = outside.length ? outside : amounts;
       const r = el.getBoundingClientRect();
       out.push({
@@ -218,10 +221,11 @@
       if (a === price || a.value <= price.value * 1.02 || !box.contains(a.el)) continue;
       // The text just before it: a text node, or -- across whitespace -- the
       // previous ELEMENT ("<span>M.R.P.</span> <span>₹2,499</span>").
-      let prev = a.el.previousSibling;
-      let before = prev ? (prev.textContent || "") : "";
-      if (!before.trim() && a.el.previousElementSibling) before = a.el.previousElementSibling.textContent || "";
-      before = before.slice(-20);
+      // Both: a framework comment node (<!-- react-text -->) between the two
+      // spans is a non-empty previousSibling that hid the "M.R.P." element.
+      const prevText = (a.el.previousSibling && a.el.previousSibling.textContent) || "";
+      const prevEl = (a.el.previousElementSibling && a.el.previousElementSibling.textContent) || "";
+      const before = (prevEl + " " + prevText).slice(-40);
       if (a.struck || /m\.?\s*r\.?\s*p/i.test(a.text + " " + before)) mrp = Math.max(mrp || 0, a.value);
     }
     return mrp;
@@ -312,7 +316,11 @@
       const t = unstruckText(row);
       if (t.length > 200) break;
       // ...nor a saving: "Delivery FREE <span>You save ₹40</span>" is free.
-      const unconditional = t.replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ").replace(INCL_NOTE_RE, " ");
+      // ...nor a bracketed note or a value: "₹457 <small>(₹82 GST)</small>"
+      // is ₹457, and "FREE <small>(₹40 value)</small>" is free.
+      const notes = (x) => String(x || "").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ")
+        .replace(INCL_NOTE_RE, " ").replace(WORTH_RE, " ").replace(/\([^)]*\)/g, " ");
+      const unconditional = notes(t);
       // Compared by VALUE: as text, "₹49" is inside "₹499", so a node
       // holding a ₹49 condition was kept because the row also said ₹499.
       const uncondValues = C.parseAmounts(unconditional).map((a) => a.value);
@@ -325,23 +333,17 @@
         if (free) return 0;
         continue;
       }
-      // Each node's own amount, once ITS conditions are removed, must still
-      // be in the row's unconditional text ("₹49 (Free above ₹499)" keeps
-      // ₹49; "above <b>₹499</b>" alone keeps nothing).
+      // The node's amount with ITS notes removed: "₹40 · Free above ₹499" is
+      // ₹40 (not ₹499), "₹457 incl. ₹82 GST" is ₹457 (not ₹82). A node that
+      // is ONLY a note ("(₹82 GST)") has no amount at all -- it used to fall
+      // back to its raw figure and became the order total.
+      const cleanValue = (a) => {
+        const c = C.parseAmounts(notes(a.text));
+        return c.length ? c[c.length - 1].value : null;
+      };
       const nodes = amountNodes(row, 20).filter((a) => !a.struck && !labelEl.contains(a.el)
-        && C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ")
-          .replace(INCL_NOTE_RE, " "))
-          .some((x) => uncondValues.includes(x.value)));
+        && cleanValue(a) !== null && uncondValues.includes(cleanValue(a)));
       if (nodes.length) {
-        // The node's amount with ITS notes removed: "₹40 · Free above ₹499"
-        // is ₹40 (not ₹499), "₹457 incl. ₹82 GST" is ₹457 (not ₹82), "₹457
-        // You save ₹100" is ₹457. amountNodes() keeps the LAST figure of a
-        // text node, which in those cases is the note's.
-        const cleanValue = (a) => {
-          const c = C.parseAmounts(String(a.text || "").replace(THRESHOLD_CLAUSE_RE, " ").replace(SAVING_CLAUSE_RE, " ")
-            .replace(INCL_NOTE_RE, " ").replace(/\([^)]*\)/g, " "));
-          return c.length ? c[c.length - 1].value : a.value;
-        };
         if (free && nodes.every((a) => cleanValue(a) <= 0)) return 0;
         return cleanValue(nodes[nodes.length - 1]);
       }
@@ -584,12 +586,27 @@
     });
   }
 
+  /** Can the shopper see this choice? The control itself, or its label --
+   *  a wrapping <label>, or a <label for="id"> elsewhere (custom-styled
+   *  boxes hide the real <input> and draw the label instead). */
+  function controlShown(el) {
+    if (isVisible(el)) return true;
+    const wrap = el.closest && el.closest("label");
+    if (wrap && isVisible(wrap)) return true;
+    if (el.id) {
+      try {
+        for (const l of document.querySelectorAll(`label[for="${CSS.escape(el.id)}"]`)) if (isVisible(l)) return true;
+      } catch (e) { /* odd id */ }
+    }
+    return false;
+  }
+
   function preselectedFindings(state) {
     const findings = [];
     choiceControls().forEach((el) => {
       if (!state.firstChecked.has(el)) state.firstChecked.set(el, isChecked(el));
       if (state.touched.has(el) || !state.firstChecked.get(el) || !isChecked(el)) return;
-      if (!isVisible(el) && !(el.tagName === "INPUT" && el.closest("label") && isVisible(el.closest("label")))) return;
+      if (!controlShown(el)) return;
       const label = labelTextFor(el);
       if (!label) return;
       // A ticked opt-out ("Do not add Travel Insurance ₹199") is trick
@@ -639,7 +656,7 @@
       // "Complimentary 1-year Warranty"), as on the server.
       // ...nor a credit: "Membership rebate -₹50" takes money off.
       if (!amounts.length && (C.parseAmounts(label).some((a) => a.value <= 0)
-                              || /\b(free|complimentary|included|no\s+charges?|no\s+fees?|no\s+(?:extra\s+)?cost|at\s+no\s+cost)\b/i.test(label))) return;
+                              || /(?<![-\u2010\u2011])\b(free|complimentary|included|no\s+charges?|no\s+fees?|no\s+(?:extra\s+)?cost|at\s+no\s+cost)\b/i.test(label))) return;
       // No price: only an unambiguous paid extra counts, and never an
       // acknowledgement, card tokenisation or a document sent to you ("I
       // accept the Data Protection Policy", "Email me my warranty certificate").
@@ -665,13 +682,15 @@
     choiceControls().forEach((el) => {
       // Only what the shopper can see (a closed modal's boxes, the hidden
       // twin of a responsive layout are not shown), and each wording once.
-      if (!isVisible(el) && !(el.tagName === "INPUT" && el.closest("label") && isVisible(el.closest("label")))) return;
+      if (!controlShown(el)) return;
       const label = labelTextFor(el);
       if (!label || label.length > 300) return;
       const key = label.toLowerCase().replace(/\s+/g, " ").trim();
-      if (seen.has(key)) return;
-      seen.add(key);
+      // Marked as seen only when a finding is made: an unticked "Do not
+      // send me offers" must not hide a later, TICKED one with that wording.
       if (C.DOUBLE_NEGATIVE_PATTERNS.some((p) => p.test(label))) {
+        if (seen.has("dn:" + key)) return;
+        seen.add("dn:" + key);
         findings.push({
           code: "DP-11", tier: "indicative",
           title: "Double negative in a choice",
@@ -680,6 +699,8 @@
         });
       } else if (state.firstChecked.get(el) && !state.touched.has(el) && isChecked(el)
                  && C.isOptOutLabel(label)) {
+        if (seen.has("oo:" + key)) return;
+        seen.add("oo:" + key);
         findings.push({
           code: "DP-11", tier: "corroborated",
           title: "Ticked for you, but worded as an opt-out",
@@ -1041,7 +1062,7 @@
       const label = labelTextFor(el);
       if (!label || label.length > 400 || seen.has(label)) return;
       if (!C.CONSENT_TERMS_RE.test(label) || !C.CONSENT_MARKETING_RE.test(label)) return;
-      if (!isVisible(el) && !(el.closest && el.closest("label") && isVisible(el.closest("label")))) return;
+      if (!controlShown(el)) return;
       seen.add(label);
       const required = el.required || el.getAttribute("aria-required") === "true";
       findings.push({
@@ -1110,13 +1131,15 @@
       break;
     }
     if (!cta) return findings;
-    const body = fast(document.body).slice(0, 40000);
 
     // Fine print: the trial-to-paid sentence drawn small or faint.
     for (const el of (box || document).querySelectorAll("p, span, small, div, li, label")) {
       if (el.children.length > 3) continue;
       const f = fast(el);
       if (f.length < 15 || f.length > 300 || !C.TRIAL_CONVERTS_RE.test(f) || !isVisible(el)) continue;
+      // The innermost element that says it: a small or faint WRAPPER around
+      // readable text is not fine print.
+      if ([...el.children].some((c) => C.TRIAL_CONVERTS_RE.test(fast(c)))) continue;
       const cs = getComputedStyle(el);
       const size = parseFloat(cs.fontSize) || 16;
       const fg = C.parseColor(cs.color);
@@ -1134,7 +1157,7 @@
     }
     // The cancellation words must be ON the page, visibly: textContent also
     // holds <script> JSON and display:none text, and those silenced DP-05.
-    const visibleText = String(document.body.innerText || "").slice(0, 40000);
+    const visibleText = C.normalizeQuotes(String(document.body.innerText || "")).slice(0, 40000);
     if (!C.CANCEL_INFO_RE.test(visibleText)) {
       findings.push({
         code: "DP-05", tier: "indicative",

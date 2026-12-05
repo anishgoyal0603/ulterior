@@ -150,7 +150,11 @@
     if (!RECURRING_BILLING_PATTERNS.some((p) => p.test(t)) || INSTALMENT_RE.test(t)) return false;
     if (parseAmounts(t).length) return false;
     // As on the server: "Complimentary monthly membership", "(no fee)".
-    if (/\b(?:free|complimentary|no\s+(?:extra\s+)?(?:cost|charges?|fees?))\b|मुफ़्त|मुफ्त/i.test(t)) return false;
+    // ...but "free" on its own: not "worry-free", and not the trial that
+    // turns into this plan ("7-day free trial, auto-renews monthly", "first
+    // month free, billed monthly").
+    const trialTurnsPaid = /\bfree[\s-]+trial\b|\bfirst\s+(?:\w+\s+){0,2}free\b/i.test(t);
+    if (!trialTurnsPaid && /(?<![-\u2010\u2011])\b(?:free|complimentary|no\s+(?:extra\s+)?(?:cost|charges?|fees?))\b|मुफ़्त|मुफ्त/i.test(t)) return false;
     return PAID_PLAN_RE.test(t) && !PREFERENCE_RE.test(t) && !MAIL_SIGNUP_RE.test(t) && !isDocumentOrPolicyBox(t);
   }
 
@@ -260,13 +264,15 @@
     "\\b(no|zero|free|without|waived|nil|incl\\.?|including|inclusive(\\s+of)?|includes?)(\\s+(all|any|hidden|extra|additional|delivery|shipping|convenience|platform|booking|service|handling|other))*\\s+(fees?|charges?)\\b",
     // "Inclusive of all taxes and fees", "incl. of all taxes and fees",
     // "including taxes and fees"
-    "\\b(inclusive|incl\\.?|including)\\s+(of\\s+)?[^.;\\n]{0,40}\\b(fees?|charges?)\\b",
+    // ...within ONE item: "Inclusive of GST · Delivery Fee ₹40" is two
+    // statements (also split by "|", ",", "+" or a spaced "-").
+    "\\b(inclusive|incl\\.?|including)\\s+(of\\s+)?(?:(?!\\s-\\s)[^.;\\n·•|,+]){0,40}\\b(fees?|charges?)\\b",
     // "All fees included", "Delivery charges are included"
     "\\b(fees?|charges?)\\s+(are\\s+)?(included|inclusive|waived)\\b",
     // "Delivery charges: FREE", "Fee ₹0", "Delivery charges: Rs. 0"
     // ...also after a dash or in brackets: "Delivery Fee — FREE", "Delivery
     // Fee (FREE)", "Convenience fee: 0%" (as on the server).
-    "\\b(fees?|charges?)[ \\t:\\-–—(]*(free\\b(?![ \\t]+(returns?|exchanges?|replacements?|trials?|gifts?|delivery|shipping))|nil|waived|(₹|rs\\.?|inr)\\s*0+(?:\\.0+)?(?![\\d.,])|0+(?:\\.0+)?\\s*%|0+(?:\\.0+)?(?![\\d.,]))",
+    "\\b(fees?|charges?)[ \\t:]*\\n?[ \\t:\\-–—(]*(?:(₹|rs\\.?|inr)\\s*[\\d,]+(?:\\.\\d+)?[ \\t\\-–—(]+(?=free\\b|nil\\b|waived\\b|(₹|rs\\.?|inr)\\s*0))?(free\\b(?![ \\t]+(returns?|exchanges?|replacements?|trials?|gifts?|delivery|shipping|above|over|beyond|on|for|with|if|when|after|till|until|upto|up\\s+to|min(imum)?)\\b)|nil|waived|(₹|rs\\.?|inr)\\s*0+(?:\\.0+)?(?![\\d.,])|0+(?:\\.0+)?\\s*%|0+(?:\\.0+)?(?![\\d.,]))",
     // "0% convenience fee"
     "(?<![\\d.])0(?:\\.0+)?\\s*%\\s+(\\w+\\s+)?(fees?|charges?)\\b",
     // "₹0 delivery fee"
@@ -324,7 +330,12 @@
     // Not inside a longer code: "SKU9876543210" is not a phone number.
     [/(?:(?<![A-Za-z0-9])\+?91[\s-]?|(?<![A-Za-z0-9])0|(?<![A-Za-z0-9]))[6-9](?:[\s-]?\d){9}\b/g, "[PHONE]"],
     [/\b[A-Z]{5}[0-9]{4}[A-Z]\b/g, "[PAN]"],
-    [/\b(pnr|booking\s*id|order\s*id|booking\s*ref(erence)?)\s*(no\.?|number)?\s*[:#-]?\s*[A-Z0-9-]{5,}/gi, "$1 [REF]"],
+    // A reference is a code: it has a digit, or is in capitals. Not the next
+    // English word ("Your PNR status", "Booking reference cannot be changed").
+    [/\b(pnr|booking\s*id|order\s*id|booking\s*ref(?:erence)?)(\s*(?:no\.?|number)?\s*[:#-]?\s*)([A-Za-z0-9-]{5,})/gi,
+      (m, name, _sep, ref) => (/^(?=.*\d)[A-Za-z0-9-]{5,}$|^[A-Z][A-Z0-9-]{4,}$/.test(ref) ? `${name} [REF]` : m)],
+    // PIN codes after an address word, also written "452 001" (as app/privacy.py).
+    [/\b(pin|pin\s*code|pincode|postal\s*code|zip)\b[\s:-]*\d{3}\s?\d{3}\b/gi, "[PIN]"],
   ];
 
   function redact(text) {

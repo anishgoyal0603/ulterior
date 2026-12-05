@@ -58,12 +58,14 @@ _PATTERNS = [
     # Indian PIN code preceded by an address-ish keyword (avoids nuking any
     # random 6-digit number such as an order id shown on the page).
     # ...also written as two words: "pin code 452001".
-    (re.compile(r"(?i)\b(pin|pin\s*code|pincode|postal code|zip)\b[\s:-]*\d{6}\b"), "[POSTAL_REDACTED]"),
+    (re.compile(r"(?i)\b(pin|pin\s*code|pincode|postal code|zip)\b[\s:-]*\d{3}\s?\d{3}\b"), "[POSTAL_REDACTED]"),
 
     # Booking references (as the extension redacts them): a PNR, booking id
     # or order id identifies one person's trip or order.
+    # The reference must be a code -- a digit in it, or all capitals -- not
+    # the next English word ("Your PNR status", "Booking reference cannot").
     (re.compile(r"(?i)\b(pnr|booking\s*id|order\s*id|booking\s*ref(?:erence)?)\s*(?:no\.?|number)?\s*[:#-]?\s*"
-                r"[A-Z0-9-]{5,}"), r"\1 [REF_REDACTED]"),
+                r"(?:(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{5,}|(?-i:[A-Z][A-Z0-9-]{4,}))(?![A-Za-z0-9-])"), r"\1 [REF_REDACTED]"),
 ]
 
 

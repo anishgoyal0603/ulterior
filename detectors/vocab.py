@@ -135,8 +135,11 @@ BENEFIT_CAP = (r"(?:\bcover(?:age)?\s*(?:of|up\s*to|upto|worth|for)?|\bsum\s+ins
                r"\binsured\s+(?:for|up\s*to|upto)|\bup\s*to|\bupto)\s*" + _MONEY)
 NON_CHARGE_AMOUNT_RE = re.compile(
     # an order threshold: "on orders above ₹499", "minimum order ₹999"
-    r"\b(?:on\s+)?orders?\s+(?:above|over|of|worth)\s*" + _MONEY +
-    r"|\b(?:above|over|min(?:imum)?(?:\s+order)?)\s*" + _MONEY +
+    r"\b(?:on\s+)?orders?\s+(?:above|over|under|below|of|worth)\s*" + _MONEY +
+    # ...and the other side of a threshold: "Small cart fee on orders under
+    # ₹499", "orders below ₹499", "less than ₹499" (as the extension's
+    # THRESHOLD_CLAUSE_RE).
+    r"|\b(?:above|over|under|below|less\s+than|more\s+than|min(?:imum)?(?:\s+order)?)\s*" + _MONEY +
     # a saving: "Save ₹100", "₹50 cashback", "Flat ₹40 off"
     r"|\b(?:save|saving|savings|cash\s*back|discount|off)\s*(?:up\s*to\s*)?" + _MONEY +
     r"|" + _MONEY + r"\s*(?:cash\s*back|off|discount|saved)\b"

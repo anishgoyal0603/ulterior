@@ -45,8 +45,12 @@ services:
     command:
       - |
         set -e
-        if [ ! -s /certs/server.key ]; then
+        # Both files, or neither: an interrupted first run that wrote only
+        # the key is made again instead of failing every later start.
+        if [ ! -s /certs/server.key ] || [ ! -s /certs/server.crt ]; then
+          rm -f /certs/server.key /certs/server.crt
           openssl req -new -x509 -days 825 -nodes -newkey rsa:2048 -subj "/CN=postgres" \
+            -addext "subjectAltName=DNS:postgres" \
             -keyout /certs/server.key -out /certs/server.crt
         fi
         chown postgres:postgres /certs/server.key /certs/server.crt
@@ -122,6 +126,19 @@ services:
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
       RETENTION_DAYS: ${RETENTION_DAYS:-30}
       MAX_STORED_AUDITS: ${MAX_STORED_AUDITS:-500}
+      # Every .env setting the API reads must be listed here: compose passes
+      # nothing else into the container, so a value only in .env had no effect.
+      MAX_STORED_DEMO_AUDITS: ${MAX_STORED_DEMO_AUDITS:-50}
+      PUBLIC_DEMO_ENABLED: ${PUBLIC_DEMO_ENABLED:-true}
+      REQUIRE_DOMAIN_VERIFICATION: ${REQUIRE_DOMAIN_VERIFICATION:-true}
+      MAX_AUDITS_PER_DOMAIN_PER_DAY: ${MAX_AUDITS_PER_DOMAIN_PER_DAY:-20}
+      MAX_AUDITS_PER_ORG_PER_DAY: ${MAX_AUDITS_PER_ORG_PER_DAY:-100}
+      USAGE_RECORD_DAYS: ${USAGE_RECORD_DAYS:-400}
+      DELETION_RECORD_DAYS: ${DELETION_RECORD_DAYS:-400}
+      COST_INR_PER_BROWSER_MINUTE: ${COST_INR_PER_BROWSER_MINUTE:-0.60}
+      COST_INR_PER_GB_STORED_MONTH: ${COST_INR_PER_GB_STORED_MONTH:-2.0}
+      COST_INR_PER_MTOK_IN: ${COST_INR_PER_MTOK_IN:-260}
+      COST_INR_PER_MTOK_OUT: ${COST_INR_PER_MTOK_OUT:-1300}
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
@@ -167,6 +184,13 @@ services:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?PUBLIC_BASE_URL must be set in .env}
       EVIDENCE_DIR: /data/evidence
       AUDIT_WORKERS: ${AUDIT_WORKERS:-2}
+      # The worker runs and prices the audits: these must reach it too.
+      MAX_AUDIT_SECONDS: ${MAX_AUDIT_SECONDS:-300}
+      REQUIRE_DOMAIN_VERIFICATION: ${REQUIRE_DOMAIN_VERIFICATION:-true}
+      COST_INR_PER_BROWSER_MINUTE: ${COST_INR_PER_BROWSER_MINUTE:-0.60}
+      COST_INR_PER_GB_STORED_MONTH: ${COST_INR_PER_GB_STORED_MONTH:-2.0}
+      COST_INR_PER_MTOK_IN: ${COST_INR_PER_MTOK_IN:-260}
+      COST_INR_PER_MTOK_OUT: ${COST_INR_PER_MTOK_OUT:-1300}
       LOG_FORMAT: json
       # The ONLY way out for the browsers: the egress service below.
       EGRESS_PROXY_URL: http://egress:8899

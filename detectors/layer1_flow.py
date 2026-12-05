@@ -727,6 +727,18 @@ def detect_nagging(trace: FunnelTrace) -> List[Violation]:
 
 # --- DP-12 SaaS Billing ---------------------------------------------------
 
+def _says_free(label: str) -> bool:
+    """Is this plan said to cost nothing? "free" on its own -- not "worry-free"
+    -- and not the trial that turns INTO the plan: "Start my 7-day free trial
+    (auto-renews monthly)" and "first month free, billed monthly" are the
+    paid plan with an introductory period, as RECURRING_BILLING_TERMS says."""
+    t = label or ""
+    if re.search(r"\bfree[\s-]+trial\b|\bfirst\s+(?:\w+\s+){0,2}free\b", t, re.IGNORECASE):
+        return False
+    return bool(re.search(r"(?<![-\u2010\u2011])\b(?:free|complimentary|no\s+(?:extra\s+)?(?:cost|charges?|fees?))\b",
+                          t, re.IGNORECASE))
+
+
 _MONEY_FIGURE_RE = re.compile(r"(?:[₹$€£]|\brs\.?|\binr\b)\s*\d|\d[\d,]*(?:\.\d+)?\s*/-", re.IGNORECASE)
 
 _PAID_PLAN_RE = re.compile(
@@ -828,8 +840,11 @@ def detect_saas_billing(trace: FunnelTrace) -> List[Violation]:
                         or PREFERENCE_RE.search(control.label_text)
                         or is_document_or_policy_box(control.label_text)
                         or not _PAID_PLAN_RE.search(control.label_text)
-                        or re.search(r"\b(?:free|complimentary|no\s+(?:extra\s+)?(?:cost|charges?|fees?))\b",
-                                     control.label_text, re.IGNORECASE)):
+                        # "free" on its own, not "worry-free" and not a
+                        # trial that turns into a plan ("7-day free trial,
+                        # auto-renews monthly", "first month free, billed
+                        # monthly") -- those ARE the plan.
+                        or _says_free(control.label_text)):
                     continue
             if _is_billing_cycle_choice(control, state.checkboxes):
                 continue

@@ -130,7 +130,7 @@ app = FastAPI(
     title="Ulterior by The Odyssey",
     description="Automated CCPA (India) Dark Patterns Guidelines, 2023 compliance auditor "
                 "for e-commerce, travel, and other consumer-facing web funnels — SIH26199",
-    version="2.19.0",
+    version="2.23.0",
     debug=config.DEBUG,
     # Interactive API docs expose the full schema. Harmless here (no auth,
     # no user data in the schema) but disabled in production by default,
@@ -303,16 +303,14 @@ def create_audit(payload: schemas.AuditJobCreate, db: Session = Depends(get_db),
             detail="Auditing a pasted URL needs a permission record: who allowed it "
                    "(owner_name, organisation, authority) and confirmed: true.",
         )
-    # A retry of an audit already made (same Idempotency-Key) creates nothing,
-    # so it is not held to the daily limits: at the limit it used to get 429
-    # instead of its own audit. submit_audit_job() still checks the request
-    # is the same one.
-    retry_of_existing = bool(idempotency_key and idempotency_key.strip()) and db.query(models.AuditJob).filter(
-        models.AuditJob.org == caller.org, models.AuditJob.idempotency_key == idempotency_key.strip(),
-        models.AuditJob.status.notin_(("failed", "cancelled"))).first() is not None
-    daily_limits = (config.REQUIRE_DOMAIN_VERIFICATION or config.IS_PRODUCTION) and not retry_of_existing
+    # Daily limits are counted inside the submit lock, AFTER the
+    # Idempotency-Key lookup there: a retry of an audit that already exists
+    # returns it without being counted, and a key whose audit failed or was
+    # deleted in the meantime makes a NEW audit that is checked like any
+    # other. (A lookup out here, before the lock, could be stale by then.)
+    daily_limits = bool(config.REQUIRE_DOMAIN_VERIFICATION or config.IS_PRODUCTION)
     from . import domains
-    if daily_limits and config.REQUIRE_DOMAIN_VERIFICATION and payload.target_urls:
+    if config.REQUIRE_DOMAIN_VERIFICATION and payload.target_urls:
         # DG1: only domains this organisation has proved it controls.
         try:
             domains.require_verified(db, caller.org, payload.target_urls)

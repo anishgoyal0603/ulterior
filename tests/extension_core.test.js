@@ -507,13 +507,47 @@ test("detector hygiene from the eighteenth review is in place", () => {
   const read = (p) => require("fs").readFileSync(require("path").join(__dirname, "..", "extension", p), "utf8");
   const detect = read("src/detect.js");
   const trick = detect.slice(detect.indexOf("function trickWordingFindings"), detect.indexOf("// ---------------------------------------------------- confirm shaming"));
-  assert.ok(trick.includes("isVisible(el)") && trick.includes("seen.has(key)"));
+  // (round 19: the visibility check became controlShown(), and the de-duplication
+  // is per kind of finding)
+  assert.ok(trick.includes("controlShown(el)") && trick.includes('seen.has("dn:" + key)'));
   assert.ok(detect.includes("a.el.previousElementSibling"));
   assert.ok(detect.includes('tier: (size < 11 && ratio < 4.5) ? "corroborated" : "indicative"'));
-  assert.ok(detect.includes("String(document.body.innerText || \"\").slice(0, 40000)"));
+  assert.ok(detect.includes("String(document.body.innerText || \"\")"));
   assert.ok(detect.includes("return cleanValue(nodes[nodes.length - 1]);"));
   assert.ok(read("src/content.js").includes("if (againCounts.get(id) !== 1) continue;"));
   assert.ok(read("src/journey.js").includes("!noiseBefore(a)"));
+});
+
+// --- nineteenth code review (December 2026) ---------------------------------
+test("extension fee disclosure matches the server's", () => {
+  for (const t of ["Inclusive of GST · Delivery Fee ₹40", "Delivery Fee (Free above ₹499)",
+                   "Inclusive of all taxes + Delivery Fee ₹40"]) {
+    assert.strictEqual(C.disclosesCharges(t), true, t);
+  }
+  for (const t of ["Delivery Fee: ₹40 FREE", "Delivery Fee — FREE", "Delivery Fee\nFREE"]) {
+    assert.strictEqual(C.disclosesCharges(t), false, t);
+  }
+});
+
+test("a free trial that turns into the plan is the plan", () => {
+  assert.strictEqual(C.isUnpricedRecurringPlan("Start my 7-day free trial (auto-renews monthly)"), true);
+  assert.strictEqual(C.isUnpricedRecurringPlan("Pro membership — first month free, billed monthly"), true);
+  assert.strictEqual(C.isUnpricedRecurringPlan("Free monthly membership"), false);
+});
+
+test("booking references are redacted only when they are codes; PIN codes too", () => {
+  assert.strictEqual(C.redact("Your PNR status"), "Your PNR status");
+  assert.strictEqual(C.redact("Booking reference cannot be changed"), "Booking reference cannot be changed");
+  assert.strictEqual(C.redact("Enter your Order ID number"), "Enter your Order ID number");
+  assert.ok(!C.redact("PNR: AB12CD").includes("AB12CD"));
+  assert.ok(!C.redact("pin code 452 001").includes("452"));
+});
+
+test("trick wording: an unticked box does not hide a ticked one; hidden inputs with a visible label count", () => {
+  const src = require("fs").readFileSync(require("path").join(__dirname, "..", "extension", "src", "detect.js"), "utf8");
+  const trick = src.slice(src.indexOf("function trickWordingFindings"), src.indexOf("// ---------------------------------------------------- confirm shaming"));
+  assert.ok(trick.indexOf('seen.add("oo:" + key)') > trick.indexOf("isOptOutLabel(label)"));
+  assert.ok(src.includes('label[for="${CSS.escape(el.id)}"]'));
 });
 
 if (failures) { console.log(`${failures} failed`); process.exit(1); }
